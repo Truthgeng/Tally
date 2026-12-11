@@ -503,7 +503,7 @@ function plainMemo(r: Report): { memo: string; description: string } {
       : r.verdict === "ready"
         ? `${r.token.symbol} looks ready to apply.`
         : `${r.token.symbol} is ${r.verdict === "almost" ? "almost ready" : "not ready yet"} (score ${r.score}/100).`;
-  const fixLine = fixes.length ? ` Fix first: ${fixes.slice(0, 3).map((f) => f.label.toLowerCase()).join(", then ")}.` : "";
+  const fixLine = fixes.length ? ` Fix first: ${fixes.slice(0, 3).map((f) => f.label.charAt(0).toLowerCase() + f.label.slice(1)).join(", then ")}.` : "";
   const supply = ` Circulating supply by Coingecko's rules is ${fmt(r.supply.circulating, 0)} of ${fmt(r.supply.total, 0)}.`;
   return {
     memo: head + fixLine + supply,

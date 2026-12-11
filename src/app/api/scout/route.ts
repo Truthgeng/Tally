@@ -28,6 +28,8 @@ export async function GET() {
         const tid = p.relationships?.base_token?.data?.id;
         const tok = tokens.get(tid);
         if (!tok || tok.coingecko_coin_id || seen.has(tok.address)) continue;
+        // Skip wrapped assets, tokenized stocks and stablecoins: they aren't projects that list themselves.
+        if (/wrapped|securities|xstock|tokenized|bridged|wormhole|\busd|usd\b|stable/i.test(`${tok.name} ${tok.symbol}`)) continue;
         seen.add(tok.address);
         out.push({
           mint: tok.address,
