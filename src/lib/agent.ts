@@ -213,9 +213,12 @@ export async function runAgent(
           : "not_ready";
   found(`Score ${score}/100 · ${verdictText(verdict)}`);
 
+  // The developer wallet Coingecko records is the strongest signal. The launch
+  // fee payer is only used when there is none, because launchpads (Bags,
+  // pump.fun) often pay for the launch from their own wallet.
   const owners = [
     developer && { wallet: developer, why: "Developer wallet on Coingecko", url: solscan.account(developer) },
-    signer && { wallet: signer.wallet, why: "Paid for the launch transaction", url: solscan.tx(signer.sig) },
+    !developer && signer && { wallet: signer.wallet, why: "Paid for the launch transaction", url: solscan.tx(signer.sig) },
     chain.mintAuthority && { wallet: chain.mintAuthority, why: "Current mint authority", url: solscan.account(chain.mintAuthority) },
   ].filter(Boolean) as Report["owners"];
 
@@ -267,7 +270,8 @@ export async function runAgent(
     report.ai = await writeMemo(report);
     found("Memo ready");
   } catch (e) {
-    warn(`AI write-up skipped: ${(e as Error).message}`);
+    warn(`AI write-up unavailable, using the plain summary (${(e as Error).message.slice(0, 80)})`);
+    report.ai = plainMemo(report);
   }
   return report;
 }
@@ -397,7 +401,7 @@ function buildChecks(x: {
     id: "tracked",
     label: "Trades on a DEX pool Coingecko tracks",
     weight: 20,
-    status: x.dexPools.length ? "pass" : x.pools.length ? "warn" : "fail",
+    status: x.dexPools.length ? "pass" : "fail",
     detail: x.dexPools.length
       ? `${x.dexPools.length} DEX pool(s) found on GeckoTerminal.`
       : x.stillOnCurve
@@ -489,6 +493,22 @@ function buildChecks(x: {
     detail: hp === true ? "Coingecko flags this token as a honeypot." : hp === false ? "Coingecko reports no honeypot." : "Honeypot status unknown (normal on Solana).",
   });
   return checks;
+}
+
+function plainMemo(r: Report): { memo: string; description: string } {
+  const fixes = r.checks.filter((c) => c.status !== "pass" && c.weight > 0).sort((a, b) => b.weight - a.weight);
+  const head =
+    r.verdict === "listed"
+      ? `${r.token.symbol} is already on Coingecko.`
+      : r.verdict === "ready"
+        ? `${r.token.symbol} looks ready to apply.`
+        : `${r.token.symbol} is ${r.verdict === "almost" ? "almost ready" : "not ready yet"} (score ${r.score}/100).`;
+  const fixLine = fixes.length ? ` Fix first: ${fixes.slice(0, 3).map((f) => f.label.toLowerCase()).join(", then ")}.` : "";
+  const supply = ` Circulating supply by Coingecko's rules is ${fmt(r.supply.circulating, 0)} of ${fmt(r.supply.total, 0)}.`;
+  return {
+    memo: head + fixLine + supply,
+    description: `${r.token.name} (${r.token.symbol}) is a token on Solana. [Founder: describe what the project does, who it is for and how the token is used, in the third person, 400+ characters.]`,
+  };
 }
 
 async function writeMemo(r: Report): Promise<{ memo: string; description: string }> {

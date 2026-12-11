@@ -9,6 +9,8 @@ export async function GET() {
     include: "base_token",
     sort: "h24_volume_usd_desc",
     reserve_in_usd_min: "30000",
+    reserve_in_usd_max: "5000000",
+    fdv_usd_max: "500000000",
     h24_volume_usd_min: "10000",
     pool_created_hour_min: String(24 * 7),
     pool_created_hour_max: String(24 * 120),
