@@ -1,4 +1,5 @@
 import type { Source } from "./coingecko";
+import type { Unlock } from "./unlocks";
 
 export type Evidence = { text: string; url?: string };
 
@@ -100,11 +101,12 @@ export type Report = {
   verdict: "ready" | "almost" | "not_ready" | "listed";
   owners: { wallet: string; why: string; url: string }[];
   ai: { memo: string; description: string } | null;
+  unlocks?: Unlock[];
 };
 
 export type WatchEvent = {
   at: string;
-  kind: "baseline" | "supply_change" | "cg_drift" | "ok" | "error";
+  kind: "baseline" | "supply_change" | "cg_drift" | "ok" | "error" | "listed" | "unlock_soon";
   title: string;
   detail: string;
   draft?: string;
@@ -122,10 +124,12 @@ export type TokenRecord = {
     matchedAs: string;
   };
   excluded: { address: string; reason: string; at: string }[];
+  telegram?: { chatId: number; username: string | null; linkedAt: string } | null;
   watch: {
     enabled: boolean;
     lastCheckedAt: string | null;
     lastCirculating: number | null;
     events: WatchEvent[];
+    alerted?: string[];
   };
 };

@@ -2,18 +2,18 @@
 const NEXT: { when: string; h: string; p: string }[] = [
   {
     when: "Next",
-    h: "Alerts in Telegram and X",
-    p: "The daily watch already spots unlocks, burns and drift. Next it messages the founder where they already are, with the draft fix attached.",
+    h: "Alerts on X",
+    p: "Telegram alerts are live. Next, the same alerts as a DM on X for founders who live there, with the draft fix attached.",
   },
   {
     when: "Next",
-    h: "Unlock calendar",
-    p: "Read the schedules inside Streamflow and Jupiter Lock contracts, so Tally warns you before tokens unlock and your market cap jumps.",
+    h: "More lock programs",
+    p: "The unlock calendar reads Streamflow today. Next come Jupiter Lock and Meteora's vesting, so every common lock shows up.",
   },
   {
     when: "Next",
-    h: "Listed-the-moment alert",
-    p: "Use Coingecko's listing webhook to tell the founder the minute their token goes live, then switch straight into watch mode.",
+    h: "Weekly founder digest",
+    p: "One Telegram message a week: readiness score, holder growth, liquidity and what to fix first before applying.",
   },
   {
     when: "Later",
@@ -47,7 +47,7 @@ export function Roadmap() {
     <section id="next" className="mx-auto max-w-[1120px] px-5 py-20">
       <div className="mx-auto max-w-[640px] text-center">
         <h2 className="text-[clamp(2rem,4.5vw,2.75rem)] font-extrabold tracking-[-0.04em]">What comes next</h2>
-        <p className="mt-3 text-mute">Planned upgrades. Not built yet, and listed in the order we&apos;d ship them.</p>
+        <p className="mt-3 text-mute">Telegram alerts, the unlock calendar and the listed-the-moment alert already shipped. These are next, in the order we&apos;d build them.</p>
       </div>
       <div className="mt-10 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {NEXT.map((x) => (

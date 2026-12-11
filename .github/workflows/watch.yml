@@ -1,0 +1,21 @@
+# Alarm clock for Tally's watch job. Vercel's free plan only runs crons once a
+# day, so GitHub pings the watch endpoint every 15 minutes instead. The app
+# itself still runs on Vercel; this only sends one HTTP request.
+name: Tally watch
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Run the watch
+        run: |
+          curl -sS --fail-with-body --max-time 300 \
+            "${TALLY_URL:-https://tally-agent-iota.vercel.app}/api/cron/watch"
+        env:
+          TALLY_URL: ${{ vars.TALLY_URL }}

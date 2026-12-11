@@ -10,7 +10,10 @@ Paste a Solana token's mint address. Tally:
 4. **Hosts the supply endpoints** Coingecko's listing form asks for (`/api/supply/<mint>/circulating` and `/total`), returning plain numbers read live from Solana.
 5. **Proves ownership**: the founder signs a message with the wallet that launched the token (Phantom). No transaction, no cost. Only the verified wallet can mark team/treasury wallets, each change signed.
 6. **Writes the listing pack**: form answers plus an AI-drafted, third-person project description grounded only in the data it gathered.
-7. **Keeps watching**: a daily job re-reads supply from Solana, logs unlocks and burns, compares with Coingecko's own circulating supply for listed tokens and drafts a supply update request when it drifts more than 2%.
+7. **Keeps watching**: about every 15 minutes it re-reads supply from Solana, logs unlocks and burns, compares with Coingecko's own circulating supply for listed tokens and drafts a supply update request when it drifts more than 2%.
+8. **Unlock calendar**: reads the token's Streamflow vesting streams on Solana (official `@streamflow/stream` SDK), shows what unlocks next and warns 48 hours before each unlock.
+9. **Listed-the-moment alert**: for unlisted tokens, every check asks Coingecko's token endpoint for a `coingecko_coin_id`. The first time one appears, the founder hears about it and the watch switches to supply comparison.
+10. **Telegram alerts**: the verified owner signs one message, opens a one-time link to the bot and taps Start. Supply moves, near unlocks, the listing and supply drift arrive in that chat. `/status` and `/stop` work in the bot.
 8. **Scouts** Solana tokens that trade with real liquidity but still have no Coingecko listing.
 
 Tally never submits anything to Coingecko. It drafts; the founder decides.
@@ -52,16 +55,18 @@ cp .env.example .env.local   # fill COINGECKO_API_KEY, BLOB_READ_WRITE_TOKEN, AI
 npm run dev
 ```
 
-On Vercel: connect a Blob store (adds `BLOB_READ_WRITE_TOKEN`), add `COINGECKO_API_KEY`, and the daily cron in `vercel.json` runs the watch job. AI Gateway authenticates automatically on Vercel.
+On Vercel: connect a Blob store (adds `BLOB_READ_WRITE_TOKEN`), add `COINGECKO_API_KEY` and `TELEGRAM_BOT_TOKEN` (from @BotFather). AI Gateway authenticates automatically on Vercel. The bot's webhook is set the first time an owner links Telegram.
+
+Scheduling: Vercel's Hobby plan runs crons once a day, so `.github/workflows/watch.yml` pings `/api/cron/watch` every 15 minutes from GitHub Actions. The app still runs on Vercel; GitHub only sends the request. Unauthenticated calls run at most once per 10 minutes. Set the repo variable `TALLY_URL` if you deploy somewhere else.
 
 ## What comes next
 
 Planned, not built yet:
 
 **Next**
-- **Alerts in Telegram and X**: the daily watch messages the founder when supply unlocks, burns or drifts, with the draft fix attached.
-- **Unlock calendar**: read Streamflow and Jupiter Lock schedules to warn before tokens unlock.
-- **Listed-the-moment alert**: Coingecko's `cg.coin.listed` webhook tells the founder the minute the token goes live, then Tally switches into watch mode.
+- **Alerts on X**: the Telegram alerts, also sent as an X DM.
+- **More lock programs**: Jupiter Lock and Meteora vesting in the unlock calendar, next to Streamflow.
+- **Weekly founder digest**: one Telegram message a week with score, holders, liquidity and the top fix.
 
 **Later**
 - **Every chain Coingecko tracks**: Base, BNB Chain, Ethereum and more through the same on-chain endpoints.

@@ -10,7 +10,7 @@ import { Logo } from "./Logo";
 // asks the founder what it can't know, and answers questions.
 
 type Line = { type: "step" | "found" | "warn"; text: string };
-type Chat = { id: number; from: "me" | "tally"; text: string; pending?: boolean };
+type Chat = { id: number; from: "me" | "tally"; text: string; pending?: boolean; link?: { url: string; label: string } };
 
 const n = (v: number | null | undefined, d = 0) =>
   v === null || v === undefined ? "n/a" : v.toLocaleString("en-US", { maximumFractionDigits: d });
@@ -38,7 +38,8 @@ export function TokenView({ mint, autoRun }: { mint: string; autoRun: boolean })
     setChat((c) => [...c, { id, from, text, pending }]);
     return id;
   }, []);
-  const replace = (id: number, text: string) => setChat((c) => c.map((m) => (m.id === id ? { ...m, text, pending: false } : m)));
+  const replace = (id: number, text: string, link?: Chat["link"]) =>
+    setChat((c) => c.map((m) => (m.id === id ? { ...m, text, pending: false, link } : m)));
 
   const load = useCallback(async () => {
     const r = await fetch(`/api/token/${mint}`, { cache: "no-store" });
@@ -142,6 +143,32 @@ export function TokenView({ mint, autoRun }: { mint: string; autoRun: boolean })
     await load();
   };
 
+  const linkTelegram = async () => {
+    say("me", "Get alerts on Telegram");
+    const id = say("tally", "Sign in Phantom so I know the alerts go to the owner", true);
+    try {
+      const s = await signAction("link telegram", mint);
+      const res = await fetch("/api/telegram/link", { method: "POST", body: JSON.stringify(s) });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error);
+      replace(
+        id,
+        `Signed. Open @${j.bot} and tap Start. The link works once and expires in 30 minutes. After that I'll message you there when supply moves, an unlock is close, or Coingecko lists you.`,
+        { url: j.url, label: `Open @${j.bot}` },
+      );
+      const poll = setInterval(async () => {
+        const r = await load();
+        if (r?.telegram) {
+          clearInterval(poll);
+          say("tally", `Telegram is linked${r.telegram.username ? ` to @${r.telegram.username}` : ""}. Alerts are on.`);
+        }
+      }, 4000);
+      setTimeout(() => clearInterval(poll), 5 * 60_000);
+    } catch (e) {
+      replace(id, `That didn't work: ${(e as Error).message}`);
+    }
+  };
+
   const ask = async (q: string) => {
     if (!q.trim()) return;
     if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(q.trim())) {
@@ -240,8 +267,14 @@ export function TokenView({ mint, autoRun }: { mint: string; autoRun: boolean })
               <Pack rec={rec} />
             </Tally>
 
+            {!!r.unlocks?.length && (
+              <Tally delay={8}>
+                <UnlocksCard rec={rec} />
+              </Tally>
+            )}
+
             <Tally delay={8}>
-              <WatchCard rec={rec} onCheck={checkNow} />
+              <WatchCard rec={rec} onCheck={checkNow} onTelegram={linkTelegram} />
             </Tally>
 
             <Tally delay={9}>
@@ -250,7 +283,18 @@ export function TokenView({ mint, autoRun }: { mint: string; autoRun: boolean })
           </>
         )}
 
-        {chat.map((m) => (m.from === "me" ? <Me key={m.id} text={m.text} /> : <Tally key={m.id}>{m.pending ? <Pending text={m.text} /> : <p className="whitespace-pre-line">{m.text}</p>}</Tally>))}
+        {chat.map((m) => (m.from === "me" ? <Me key={m.id} text={m.text} /> : <Tally key={m.id}>{m.pending ? (
+                <Pending text={m.text} />
+              ) : (
+                <>
+                  <p className="whitespace-pre-line">{m.text}</p>
+                  {m.link && (
+                    <a href={m.link.url} target="_blank" rel="noreferrer" className="btn btn-green mt-4 inline-flex">
+                      {m.link.label} ↗
+                    </a>
+                  )}
+                </>
+              )}</Tally>))}
         <div ref={bottom} />
       </div>
 
@@ -590,15 +634,72 @@ function Pack({ rec }: { rec: TokenRecord }) {
   );
 }
 
-function WatchCard({ rec, onCheck }: { rec: TokenRecord; onCheck: () => void }) {
-  const last = rec.watch.events[0];
+function UnlocksCard({ rec }: { rec: TokenRecord }) {
+  const us = rec.report.unlocks ?? [];
+  const sym = rec.report.token.symbol;
+  const locked = us.reduce((a, u) => a + u.lockedNow, 0);
+  const upcoming = us
+    .flatMap((u) => u.next.map((x) => ({ ...x, stream: u.stream, name: u.name })))
+    .sort((a, b) => a.at - b.at)
+    .slice(0, 6);
+  const total = rec.report.supply.total || 1;
   return (
     <div>
-      <p>I&apos;ll re-check this token&apos;s supply every day on my own{rec.report.market.coingeckoId ? " and compare it with what Coingecko shows" : ""}.</p>
+      <p>
+        {us.length === 1 ? "One Streamflow vesting stream still holds" : `${us.length} Streamflow vesting streams still hold`} {n(locked)} {sym} ({n((locked / total) * 100, 2)}% of
+        supply). Here&apos;s what unlocks next. I&apos;ll warn you 48 hours before each one.
+      </p>
+      {upcoming.length ? (
+        <div className="mt-4 overflow-hidden rounded-2xl bg-card-2">
+          {upcoming.map((x, i) => {
+            const d = new Date(x.at * 1000);
+            const days = Math.round((x.at * 1000 - Date.now()) / 86_400_000);
+            return (
+              <div key={i} className="flex items-center gap-4 border-b border-line px-4 py-3 text-sm last:border-0">
+                <div className="w-14 flex-none text-center">
+                  <div className="text-[11px] uppercase text-mute">{d.toLocaleString("en-US", { month: "short" })}</div>
+                  <div className="text-lg font-extrabold leading-none">{d.getDate()}</div>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold">
+                    {n(x.amount)} {sym}
+                  </div>
+                  <a href={`https://solscan.io/account/${x.stream}`} target="_blank" rel="noreferrer" className="block truncate font-mono text-xs text-mute hover:text-text">
+                    {x.name || "Stream"} · {short(x.stream)}
+                  </a>
+                </div>
+                <span className={`pill flex-none ${days <= 2 ? "text-warn" : "text-mute"}`}>{days <= 0 ? "today" : `in ${days}d`}</span>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="mt-3 text-sm text-mute">No more unlocks scheduled. Everything left is already unlocked or cancelled.</p>
+      )}
+      <p className="mt-2 text-xs text-mute">Read from Streamflow on Solana. Unlocked tokens count as circulating once they leave the lock.</p>
+    </div>
+  );
+}
+
+function WatchCard({ rec, onCheck, onTelegram }: { rec: TokenRecord; onCheck: () => void; onTelegram: () => void }) {
+  const last = rec.watch.events[0];
+  const listed = !!rec.report.market.coingeckoId;
+  return (
+    <div>
+      <p>
+        I re-check this token about every 15 minutes on my own.{" "}
+        {listed ? "Each time I compare your supply with what Coingecko shows." : "The moment Coingecko lists it, I'll tell you and start comparing supply."}
+      </p>
       {last && (
         <div className="mt-4 rounded-2xl bg-card-2 p-4 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <b className={last.kind === "cg_drift" || last.kind === "error" ? "text-bad" : last.kind === "supply_change" ? "text-warn" : "text-gecko"}>{last.title}</b>
+            <b
+              className={
+                last.kind === "cg_drift" || last.kind === "error" ? "text-bad" : last.kind === "supply_change" || last.kind === "unlock_soon" ? "text-warn" : "text-gecko"
+              }
+            >
+              {last.title}
+            </b>
             <span className="text-xs text-mute">{new Date(last.at).toLocaleString()}</span>
           </div>
           <p className="mt-1 text-mute">{last.detail}</p>
@@ -613,11 +714,19 @@ function WatchCard({ rec, onCheck }: { rec: TokenRecord; onCheck: () => void }) 
           )}
         </div>
       )}
-      <div className="mt-4">
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {rec.telegram ? (
+          <span className="pill text-gecko">Telegram alerts on{rec.telegram.username ? ` · @${rec.telegram.username}` : ""}</span>
+        ) : (
+          <button className="btn btn-light" disabled={!rec.verification} onClick={onTelegram}>
+            Get alerts on Telegram
+          </button>
+        )}
         <button className="btn btn-line" onClick={onCheck}>
           Check now
         </button>
       </div>
+      {!rec.verification && !rec.telegram && <p className="mt-2 text-xs text-mute">Verify ownership first to get alerts.</p>}
     </div>
   );
 }

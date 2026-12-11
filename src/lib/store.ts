@@ -38,3 +38,22 @@ export async function listTokens(): Promise<string[]> {
   } while (cursor);
   return mints;
 }
+
+export async function loadJson<T>(pathname: string): Promise<T | null> {
+  try {
+    const r = await get(pathname, { access: "private", useCache: false });
+    if (!r) return null;
+    return JSON.parse(await new Response(r.stream).text()) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveJson(pathname: string, data: unknown) {
+  await put(pathname, JSON.stringify(data), {
+    access: "private",
+    addRandomSuffix: false,
+    allowOverwrite: true,
+    contentType: "application/json",
+  });
+}

@@ -7,7 +7,7 @@ import { Logo } from "@/components/Logo";
 export const metadata: Metadata = {
   title: "Tally · get your Solana token listed on Coingecko",
   description:
-    "Chat with Tally, an agent that prepares your Solana token for a Coingecko listing: readiness, holder labels, circulating supply, supply endpoints and a daily watch.",
+    "Chat with Tally, an agent that prepares your Solana token for a Coingecko listing: readiness, holder labels, circulating supply, supply endpoints, an unlock calendar and Telegram alerts.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

@@ -1,7 +1,7 @@
 import { loadToken, saveToken } from "@/lib/store";
 import { runWatch } from "@/lib/watch";
 
-// Runs the watch check for one token right now (same job the daily cron runs).
+// Runs the watch check for one token right now (same job the scheduled watch runs).
 export async function POST(req: Request, { params }: { params: Promise<{ mint: string }> }) {
   const { mint } = await params;
   const rec = await loadToken(mint);

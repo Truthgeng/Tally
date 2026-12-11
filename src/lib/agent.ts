@@ -15,6 +15,7 @@ import {
   solscan,
 } from "./solana";
 import type { Check, Holder, Pool, Report, TokenRecord } from "./types";
+import { nextUnlock, streamflowUnlocks, type Unlock } from "./unlocks";
 
 export type AgentEvent =
   | { type: "step"; text: string }
@@ -159,6 +160,22 @@ export async function runAgent(
   step("Labelling each top holder (pool, lock, burn, team or real holder)");
   const holders = await labelHolders(rawHolders, mint, pools, developer, signer?.wallet ?? null, prev, found);
 
+  // 7b. Unlock calendar from Streamflow.
+  step("Reading vesting schedules from Streamflow");
+  let unlocks: Unlock[] = [];
+  try {
+    unlocks = await streamflowUnlocks(mint, chain.decimals);
+    if (unlocks.length) {
+      const locked = unlocks.reduce((s, u) => s + u.lockedNow, 0);
+      const nx = nextUnlock(unlocks);
+      found(
+        `${unlocks.length} Streamflow stream(s), ${fmt(locked, 0)} still locked${nx ? ` · next unlock ${fmt(nx.amount, 0)} on ${new Date(nx.at * 1000).toUTCString().slice(0, 16)}` : ""}`,
+      );
+    } else found("No Streamflow vesting streams for this token");
+  } catch (e) {
+    warn(`Could not read Streamflow schedules: ${(e as Error).message.slice(0, 120)}`);
+  }
+
   // 8. Supply maths, Coingecko's definition:
   //    total = max supply minus burned; circulating = total minus locked, vested,
   //    foundation and treasury wallets.
@@ -262,6 +279,7 @@ export async function runAgent(
     verdict,
     owners,
     ai: null,
+    unlocks,
   };
 
   // 10. AI write-up, grounded only in the facts above.
