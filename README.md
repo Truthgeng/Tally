@@ -54,6 +54,22 @@ npm run dev
 
 On Vercel: connect a Blob store (adds `BLOB_READ_WRITE_TOKEN`), add `COINGECKO_API_KEY`, and the daily cron in `vercel.json` runs the watch job. AI Gateway authenticates automatically on Vercel.
 
+## What comes next
+
+Planned, not built yet:
+
+**Next**
+- **Alerts in Telegram and X**: the daily watch messages the founder when supply unlocks, burns or drifts, with the draft fix attached.
+- **Unlock calendar**: read Streamflow and Jupiter Lock schedules to warn before tokens unlock.
+- **Listed-the-moment alert**: Coingecko's `cg.coin.listed` webhook tells the founder the minute the token goes live, then Tally switches into watch mode.
+
+**Later**
+- **Every chain Coingecko tracks**: Base, BNB Chain, Ethereum and more through the same on-chain endpoints.
+- **Team wallets found by money trail**: follow who funded each big wallet from the deployer to flag hidden team wallets.
+- **Signed supply history on Solana**: a daily supply snapshot written on-chain and signed by the founder.
+- **For launchpads**: Bags, pump.fun and others could offer Tally to every creator whose token graduates.
+- **Ready-for-listing badge**: an embeddable badge with live readiness and owner-verified circulating supply.
+
 ## Built during the hackathon
 
 Everything in this repo was written from scratch in December 2026 for Long Tail.

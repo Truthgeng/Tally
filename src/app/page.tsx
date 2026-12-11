@@ -2,6 +2,7 @@ import { Composer } from "@/components/Composer";
 import { Faq } from "@/components/Faq";
 import { Lines } from "@/components/Lines";
 import { Logo } from "@/components/Logo";
+import { Roadmap } from "@/components/Roadmap";
 import { Scout } from "@/components/Scout";
 
 const EXAMPLES = [{ label: "Try it on PTP", mint: "3R9TtxaJFdqBBYQW2z9TCpDoKmu2dWNM8BjwHWP1BAGS" }];
@@ -59,6 +60,7 @@ export default function Home() {
       </section>
 
       <Scout />
+      <Roadmap />
       <Faq />
     </>
   );

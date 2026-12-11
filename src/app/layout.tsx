@@ -34,6 +34,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <Link href="/#how" className="hover:text-text">
                 How it works
               </Link>
+              <Link href="/#next" className="hover:text-text">
+                What&apos;s next
+              </Link>
               <Link href="/#faq" className="hover:text-text">
                 FAQ
               </Link>
