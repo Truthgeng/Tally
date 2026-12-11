@@ -1,36 +1,63 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Tally: the listing agent for Solana tokens
 
-## Getting Started
+Built for **Long Tail** (Coingecko API x Superteam), AI Agents track.
 
-First, run the development server:
+Paste a Solana token's mint address. Tally:
+
+1. **Checks listing readiness** against what Coingecko says it looks for (active trading on a tracked exchange, liquidity, team presence, maturity) plus on-chain safety (mint and freeze authority).
+2. **Labels the top holders** from Solana account data: DEX pools, bonding curves, vesting/lock contracts (Streamflow, Jupiter Lock), burn address, multisigs, the creator wallet, and large wallets the founder must confirm.
+3. **Calculates circulating supply the Coingecko way**: total = mint supply minus burned; circulating = total minus locked, vested, treasury and foundation wallets. Every step is shown.
+4. **Hosts the supply endpoints** Coingecko's listing form asks for (`/api/supply/<mint>/circulating` and `/total`), returning plain numbers read live from Solana.
+5. **Proves ownership**: the founder signs a message with the wallet that launched the token (Phantom). No transaction, no cost. Only the verified wallet can mark team/treasury wallets, each change signed.
+6. **Writes the listing pack**: form answers plus an AI-drafted, third-person project description grounded only in the data it gathered.
+7. **Keeps watching**: a daily job re-reads supply from Solana, logs unlocks and burns, compares with Coingecko's own circulating supply for listed tokens and drafts a supply update request when it drifts more than 2%.
+8. **Scouts** Solana tokens that trade with real liquidity but still have no Coingecko listing.
+
+Tally never submits anything to Coingecko. It drafts; the founder decides.
+
+Live app: _add Vercel URL_ · Demo video: _add link_
+
+## How Coingecko API is used
+
+All market and on-chain token data comes from the Coingecko Pro API (Analyst plan):
+
+| Endpoint | Used for |
+|---|---|
+| `/onchain/networks/solana/tokens/{mint}?include=top_pools` | name, symbol, price, liquidity, volume, `coingecko_coin_id` (listed or not), launchpad bonding-curve status |
+| `/onchain/networks/solana/tokens/{mint}/info` | website and socials (team presence check), holder count, mint/freeze authority, honeypot flag, **developer address** (used for ownership verification) |
+| `/onchain/networks/solana/tokens/{mint}/top_holders` | the top 20 holders the agent labels |
+| `/onchain/networks/solana/tokens/{mint}/pools` | which DEX pools exist, their liquidity, volume and age |
+| `/coins/{id}` | Coingecko's own circulating/total supply for listed tokens (drift watch) |
+| `/onchain/pools/megafilter` | scout: Solana pools with $30k+ liquidity, $10k+ volume, 1 week+ old, whose base token has no Coingecko listing |
+
+Every report lists each Coingecko call it made and when, so every number can be traced. Data is attributed per Coingecko's attribution guide.
+
+## How Solana is used
+
+- **Mint account** (`getAccountInfo`): supply, decimals, mint and freeze authority, read directly from chain.
+- **Holder labelling**: off-curve (program-derived) holder accounts are traced to the program that controls them by reading recent transactions on their token accounts (`getSignaturesForAddress`, `getTransaction`), matched against known program IDs (Meteora DBC/DAMM/DLMM, Raydium, Orca, PumpSwap, Streamflow, Jupiter Lock, Squads).
+- **Launch wallet**: walks back to the mint's first transaction and reads its fee payer.
+- **Live supply endpoints**: `getTokenAccountsByOwner` balances of lock, burn and excluded wallets on every request.
+- **Wallet signatures**: Phantom `signMessage`, verified server-side with ed25519 (tweetnacl), for ownership proof and every founder change.
+
+## AI
+
+The founder memo and the project description are written by Claude Haiku 5.5 through Vercel AI Gateway. The model only receives the facts the agent gathered and is told not to invent numbers, partners or features; where the data doesn't say what the project does, it leaves placeholders for the founder.
+
+## Run it
 
 ```bash
+npm install
+cp .env.example .env.local   # fill COINGECKO_API_KEY, BLOB_READ_WRITE_TOKEN, AI_GATEWAY_API_KEY
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+On Vercel: connect a Blob store (adds `BLOB_READ_WRITE_TOKEN`), add `COINGECKO_API_KEY`, and the daily cron in `vercel.json` runs the watch job. AI Gateway authenticates automatically on Vercel.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Built during the hackathon
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Everything in this repo was written from scratch in December 2026 for Long Tail.
 
-## Learn More
+## Screenshots
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+_add 2 to 4 screenshots_
