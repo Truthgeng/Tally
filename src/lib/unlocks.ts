@@ -68,3 +68,15 @@ export function nextUnlock(us: Unlock[]) {
   for (const u of us) for (const n of u.next) if (!best || n.at < best.at) best = { ...n, stream: u.stream };
   return best;
 }
+
+// Tokens still locked in Streamflow at time t (seconds), from the stored
+// schedule. Cheap enough to run on every supply endpoint call.
+export function streamflowLockedAt(us: Unlock[] | undefined, t = Math.floor(Date.now() / 1000)) {
+  let sum = 0;
+  for (const u of us ?? []) {
+    const passed = u.next.filter((x) => x.at <= t).reduce((a, x) => a + x.amount, 0);
+    sum += Math.max(0, u.lockedNow - passed);
+  }
+  return sum;
+}
+export const isStreamflowLabel = (l: string) => /^streamflow/i.test(l);

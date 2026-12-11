@@ -2,6 +2,7 @@
 // supply endpoints return and what the watch job compares against.
 import { balanceOf, getMint, INCINERATOR } from "./solana";
 import type { TokenRecord } from "./types";
+import { isStreamflowLabel, streamflowLockedAt } from "./unlocks";
 
 export type LiveSupply = {
   at: string;
@@ -22,8 +23,13 @@ export async function liveSupply(rec: TokenRecord): Promise<LiveSupply> {
   const burnBal = await balanceOf(INCINERATOR, mint).catch(() => ({ amount: 0 }));
   if (burnBal.amount > 0) parts.push({ address: INCINERATOR, kind: "burn", amount: burnBal.amount, label: "Incinerator" });
 
+  const streams = rec.report.unlocks ?? [];
   const locks = rec.report.holders.filter((h) => h.cls === "lock");
+  if (streams.length) {
+    parts.push({ address: "streamflow", kind: "lock", amount: streamflowLockedAt(streams), label: `${streams.length} Streamflow vesting stream(s)` });
+  }
   for (const l of locks) {
+    if (streams.length && isStreamflowLabel(l.clsLabel)) continue;
     const b = await balanceOf(l.address, mint).catch(() => null);
     parts.push({ address: l.address, kind: "lock", amount: b ? b.amount : l.amount, label: l.clsLabel });
   }

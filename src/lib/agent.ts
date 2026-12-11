@@ -15,7 +15,7 @@ import {
   solscan,
 } from "./solana";
 import type { Check, Holder, Pool, Report, TokenRecord } from "./types";
-import { nextUnlock, streamflowUnlocks, type Unlock } from "./unlocks";
+import { isStreamflowLabel, nextUnlock, streamflowUnlocks, type Unlock } from "./unlocks";
 
 export type AgentEvent =
   | { type: "step"; text: string }
@@ -182,7 +182,12 @@ export async function runAgent(
   step("Calculating circulating supply the way Coingecko defines it");
   const confirmed = new Set((prev?.excluded ?? []).map((x) => x.address));
   const burned = holders.filter((h) => h.cls === "burn").reduce((s, h) => s + h.amount, 0);
-  const locked = holders.filter((h) => h.cls === "lock").reduce((s, h) => s + h.amount, 0);
+  // Streamflow locks come from the streams themselves (all of them, not only the
+  // ones in the top 20); other lock programs from the holder list.
+  const sfLocked = unlocks.reduce((s, u) => s + u.lockedNow, 0);
+  const locked =
+    holders.filter((h) => h.cls === "lock" && !(unlocks.length && isStreamflowLabel(h.clsLabel))).reduce((s, h) => s + h.amount, 0) +
+    sfLocked;
   let confirmedExcluded = 0;
   for (const h of holders) if (confirmed.has(h.address) && h.cls !== "lock" && h.cls !== "burn") confirmedExcluded += h.amount;
   // Founder-confirmed wallets that are not in the top list.

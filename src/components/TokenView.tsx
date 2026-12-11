@@ -584,7 +584,11 @@ function Pack({ rec }: { rec: TokenRecord }) {
   const [o, setO] = useState("");
   useEffect(() => setO(window.location.origin), []);
   const r = rec.report;
-  const uncirc = [...r.holders.filter((h) => h.cls === "lock").map((h) => `${h.address} (${h.clsLabel})`), ...rec.excluded.map((x) => `${x.address} (${x.reason})`)];
+  const uncirc = [
+    ...r.holders.filter((h) => h.cls === "lock" && !(r.unlocks?.length && /^streamflow/i.test(h.clsLabel))).map((h) => `${h.address} (${h.clsLabel})`),
+    ...(r.unlocks ?? []).map((u) => `${u.stream} (Streamflow stream, ${n(u.lockedNow)} locked)`),
+    ...rec.excluded.map((x) => `${x.address} (${x.reason})`),
+  ];
   const fields: [string, string][] = [
     ["Name", r.token.name],
     ["Ticker", r.token.symbol],
@@ -676,7 +680,7 @@ function UnlocksCard({ rec }: { rec: TokenRecord }) {
       ) : (
         <p className="mt-3 text-sm text-mute">No more unlocks scheduled. Everything left is already unlocked or cancelled.</p>
       )}
-      <p className="mt-2 text-xs text-mute">Read from Streamflow on Solana. Unlocked tokens count as circulating once they leave the lock.</p>
+      <p className="mt-2 text-xs text-mute">Read from Streamflow on Solana. Only tokens still locked are left out of circulating supply, so each unlock adds to it on the day.</p>
     </div>
   );
 }

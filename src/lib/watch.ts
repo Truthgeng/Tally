@@ -101,7 +101,7 @@ export async function runWatch(rec: TokenRecord, appUrl: string): Promise<WatchE
             `Circulating supply API: ${endpoint}`,
             `Total supply API: ${appUrl}/api/supply/${rec.mint}/total`,
             `Uncirculated wallets:`,
-            ...live.parts.map((p) => `- ${p.address} (${p.kind}: ${p.label}) ${fmt(p.amount, 0)}`),
+            ...live.parts.map((p) => (p.address === "streamflow" ? `- ${p.label}: ${fmt(p.amount, 0)} still locked` : `- ${p.address} (${p.kind}: ${p.label}) ${fmt(p.amount, 0)}`)),
             `Coingecko currently shows ${fmt(cgCirc, 0)}, a ${fmt(Math.abs(gap) * 100, 1)}% difference.`,
           ].join("\n");
           if (!alerted.has(key)) {
