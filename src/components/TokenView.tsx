@@ -1,48 +1,53 @@
 "use client";
 import bs58 from "bs58";
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Check, Holder, TokenRecord, WatchEvent } from "@/lib/types";
+import type { Holder, TokenRecord, WatchEvent } from "@/lib/types";
 import { Attribution } from "./Attribution";
+import { Logo } from "./Logo";
 
-type LogLine = { type: "step" | "found" | "warn" | "error"; text: string };
+// The token page is a conversation with the agent: it reports what it found,
+// asks the founder what it can't know, and answers questions.
 
-const n = (v: number | null | undefined, d = 2) =>
+type Line = { type: "step" | "found" | "warn"; text: string };
+type Chat = { id: number; from: "me" | "tally"; text: string; pending?: boolean };
+
+const n = (v: number | null | undefined, d = 0) =>
   v === null || v === undefined ? "n/a" : v.toLocaleString("en-US", { maximumFractionDigits: d });
-const usd = (v: number | null | undefined) => (v === null || v === undefined ? "n/a" : "$" + n(v, v < 1 ? 8 : 0));
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
-
-const VERDICT: Record<string, { label: string; cls: string }> = {
-  ready: { label: "Ready to apply", cls: "border-gecko/50 text-gecko" },
-  almost: { label: "Almost ready", cls: "border-warn/50 text-warn" },
-  not_ready: { label: "Not ready yet", cls: "border-bad/50 text-bad" },
-  listed: { label: "Already on Coingecko", cls: "border-gecko/50 text-gecko" },
-};
-
-const CLS_COLOR: Record<string, string> = {
-  pool: "text-gecko border-gecko/40",
-  curve: "text-gecko border-gecko/40",
-  lock: "text-warn border-warn/40",
-  burn: "text-bad border-bad/40",
-  multisig: "text-[#c9a6ff] border-sol/40",
-  creator: "text-[#c9a6ff] border-sol/40",
-  possible_team: "text-warn border-warn/40",
-  program: "text-mute",
-  holder: "text-mute",
-};
+const VERDICT = {
+  ready: { t: "Ready to apply", c: "text-gecko" },
+  almost: { t: "Almost ready", c: "text-warn" },
+  not_ready: { t: "Not ready yet", c: "text-bad" },
+  listed: { t: "Already on Coingecko", c: "text-gecko" },
+} as const;
 
 export function TokenView({ mint, autoRun }: { mint: string; autoRun: boolean }) {
   const [rec, setRec] = useState<TokenRecord | null>(null);
-  const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
-  const [log, setLog] = useState<LogLine[]>([]);
+  const [log, setLog] = useState<Line[]>([]);
   const [error, setError] = useState("");
+  const [chat, setChat] = useState<Chat[]>([]);
+  const [answered, setAnswered] = useState<Record<string, "team" | "circ">>({});
   const started = useRef(false);
+  const bottom = useRef<HTMLDivElement>(null);
+  const idc = useRef(1);
+
+  const say = useCallback((from: Chat["from"], text: string, pending = false) => {
+    const id = idc.current++;
+    setChat((c) => [...c, { id, from, text, pending }]);
+    return id;
+  }, []);
+  const replace = (id: number, text: string) => setChat((c) => c.map((m) => (m.id === id ? { ...m, text, pending: false } : m)));
 
   const load = useCallback(async () => {
     const r = await fetch(`/api/token/${mint}`, { cache: "no-store" });
-    if (r.ok) setRec(await r.json());
-    setLoading(false);
-    return r.ok;
+    if (r.ok) {
+      const j = (await r.json()) as TokenRecord;
+      setRec(j);
+      return j;
+    }
+    return null;
   }, [mint]);
 
   const run = useCallback(async () => {
@@ -51,10 +56,7 @@ export function TokenView({ mint, autoRun }: { mint: string; autoRun: boolean })
     setLog([]);
     try {
       const res = await fetch("/api/run", { method: "POST", body: JSON.stringify({ mint }) });
-      if (!res.ok || !res.body) {
-        const j = await res.json().catch(() => ({}));
-        throw new Error(j.error || `Run failed (${res.status})`);
-      }
+      if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).error || `Run failed (${res.status})`);
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
@@ -64,10 +66,10 @@ export function TokenView({ mint, autoRun }: { mint: string; autoRun: boolean })
         buf += dec.decode(value, { stream: true });
         let i;
         while ((i = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, i);
+          const raw = buf.slice(0, i);
           buf = buf.slice(i + 1);
-          if (!line.trim()) continue;
-          const ev = JSON.parse(line);
+          if (!raw.trim()) continue;
+          const ev = JSON.parse(raw);
           if (ev.type === "done") await load();
           else if (ev.type === "error") setError(ev.text);
           else setLog((l) => [...l, ev]);
@@ -83,166 +85,578 @@ export function TokenView({ mint, autoRun }: { mint: string; autoRun: boolean })
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    load().then((ok) => {
-      if (autoRun || !ok) run();
+    load().then((r) => {
+      if (autoRun || !r) run();
     });
   }, [load, run, autoRun]);
 
-  const r = rec?.report;
-  return (
-    <div className="mx-auto max-w-[1240px] px-5 pt-10">
-      {(running || log.length > 0) && <RunLog log={log} running={running} error={error} collapsed={!running && !!r} />}
-      {error && !running && !log.length && <p className="glass mb-6 p-5 text-bad">{error}</p>}
-      {loading && !running && <div className="glass h-40 animate-pulse" />}
-      {r && rec && (
-        <div className="space-y-5">
-          <Header rec={rec} onRerun={run} running={running} />
-          <div className="grid gap-5 lg:grid-cols-[1.5fr_1fr]">
-            <Memo rec={rec} />
-            <Ownership rec={rec} onChange={load} />
-          </div>
-          <Checks checks={r.checks} />
-          <Supply rec={rec} />
-          <Holders rec={rec} onChange={load} />
-          <Application rec={rec} />
-          <Watch rec={rec} onChange={load} />
-          <Sources rec={rec} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-function RunLog({ log, running, error, collapsed }: { log: LogLine[]; running: boolean; error: string; collapsed: boolean }) {
-  const [open, setOpen] = useState(true);
   useEffect(() => {
-    if (collapsed) setOpen(false);
-  }, [collapsed]);
-  const steps = log.filter((l) => l.type === "step").length;
+    bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [chat.length, log.length, rec?.updatedAt]);
+
+  // ---- actions --------------------------------------------------------------
+
+  const verify = async () => {
+    say("me", "Verify with Phantom");
+    const id = say("tally", "Waiting for your signature in Phantom", true);
+    try {
+      const s = await signAction("verify ownership", mint);
+      const res = await fetch("/api/verify", { method: "POST", body: JSON.stringify(s) });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error);
+      replace(id, `Confirmed. ${short(s.wallet)} signed, and it matches the token's ${j.verification.matchedAs.toLowerCase()}. You're verified as the owner.`);
+      await load();
+    } catch (e) {
+      replace(id, `That didn't work: ${(e as Error).message}`);
+    }
+  };
+
+  const answerWallet = async (h: Holder, team: boolean) => {
+    say("me", team ? `Yes, ${short(h.address)} is team or treasury` : `No, ${short(h.address)} circulates`);
+    if (!team) {
+      setAnswered((a) => ({ ...a, [h.address]: "circ" }));
+      say("tally", "Got it. It stays in circulating supply.");
+      return;
+    }
+    const id = say("tally", "Sign the change in Phantom so I know it's you", true);
+    try {
+      const s = await signAction("update supply wallets", mint, [`Exclude: ${h.address} | Team or treasury wallet`]);
+      const res = await fetch("/api/exclude", { method: "POST", body: JSON.stringify(s) });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error);
+      setAnswered((a) => ({ ...a, [h.address]: "team" }));
+      const r = await load();
+      const live = await fetch(`/api/supply/${mint}/circulating`, { cache: "no-store" }).then((x) => x.text()).catch(() => "");
+      replace(id, `Done. ${short(h.address)} is now excluded. Your live endpoint already returns ${live ? n(Number(live)) : "the new number"}.${r ? "" : ""}`);
+    } catch (e) {
+      replace(id, `That didn't work: ${(e as Error).message}`);
+    }
+  };
+
+  const checkNow = async () => {
+    say("me", "Check my supply now");
+    const id = say("tally", "Re-reading supply from Solana", true);
+    const res = await fetch(`/api/watch/${mint}`, { method: "POST" }).then((r) => r.json()).catch(() => null);
+    const ev: WatchEvent[] = res?.events ?? [];
+    replace(id, ev.length ? ev.map((e) => `${e.title}. ${e.detail}`).join("\n\n") : "Couldn't run the check, try again.");
+    await load();
+  };
+
+  const ask = async (q: string) => {
+    if (!q.trim()) return;
+    if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(q.trim())) {
+      window.location.href = `/t/${q.trim()}?run=1`;
+      return;
+    }
+    say("me", q);
+    const id = say("tally", "Thinking", true);
+    const history = chat.filter((m) => !m.pending).reduce<{ q: string; a: string }[]>((acc, m, i, arr) => {
+      if (m.from === "me" && arr[i + 1]?.from === "tally") acc.push({ q: m.text, a: arr[i + 1].text });
+      return acc;
+    }, []);
+    const res = await fetch("/api/ask", { method: "POST", body: JSON.stringify({ mint, question: q, history }) });
+    const j = await res.json().catch(() => ({}));
+    replace(id, j.answer || j.error || "I couldn't answer that.");
+  };
+
+  const r = rec?.report;
+  const askWallets = r && rec ? r.holders.filter((h) => h.circulating === "ask" && !rec.excluded.some((x) => x.address === h.address) && !answered[h.address]).slice(0, 3) : [];
+
   return (
-    <div className="glass mb-6 overflow-hidden">
-      <button onClick={() => setOpen((o) => !o)} className="flex w-full items-center justify-between px-5 py-4 text-left">
-        <span className="flex items-center gap-3 font-semibold">
-          {running ? <Spinner /> : error ? <span className="text-bad">●</span> : <Tick />}
-          {running ? "Agent working" : error ? "Agent stopped" : `Agent finished · ${steps} steps`}
-        </span>
-        <span className="text-sm text-mute">{open ? "Hide log" : "Show log"}</span>
-      </button>
-      {open && (
-        <ol className="space-y-1.5 border-t border-line px-5 py-4 font-mono text-[13px]">
-          {log.map((l, i) => {
-            const last = i === log.length - 1 || log.slice(i + 1).every((x) => x.type !== "step");
-            return (
-              <li
-                key={i}
-                className={`slot-in flex gap-2 ${l.type === "step" ? "pt-1 text-white" : l.type === "warn" ? "pl-6 text-warn" : "pl-6 text-mute"}`}
-              >
-                {l.type === "step" && (running && last ? <Spinner /> : <Tick />)}
-                <span className="break-all">{l.type === "warn" ? `! ${l.text}` : l.text}</span>
-              </li>
-            );
-          })}
-          {error && <li className="pt-1 text-bad">✕ {error}</li>}
-        </ol>
-      )}
+    <div className="mx-auto flex min-h-[calc(100svh-4rem)] max-w-[760px] flex-col px-4 pt-8">
+      <div className="flex-1 space-y-5 pb-44">
+        <Me text={`Check ${short(mint)}`} />
+
+        <Tally>
+          <WorkCard log={log} running={running} error={error} hasReport={!!r} />
+        </Tally>
+
+        {r && rec && !running && (
+          <>
+            <Tally delay={0}>
+              <TokenCard rec={rec} />
+            </Tally>
+
+            <Tally delay={1}>
+              <Fixes rec={rec} />
+            </Tally>
+
+            <Tally delay={2}>
+              <SupplyCard rec={rec} />
+            </Tally>
+
+            <Tally delay={3}>
+              {rec.verification ? (
+                <p>
+                  You&apos;re verified as the owner ({short(rec.verification.wallet)}, {rec.verification.matchedAs.toLowerCase()}).
+                </p>
+              ) : r.owners.length ? (
+                <div>
+                  <p>
+                    Before I publish anything in your name, prove this token is yours. Sign a message with the wallet that
+                    launched it. Nothing moves and it costs nothing.
+                  </p>
+                  <p className="mt-2 text-sm text-mute">
+                    I&apos;ll accept: {r.owners.map((o) => `${short(o.wallet)} (${o.why.toLowerCase()})`).join(", ")}
+                  </p>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <button className="btn btn-light" onClick={verify}>
+                      Verify with Phantom
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p>I couldn&apos;t find the wallet that launched this token, so ownership can&apos;t be verified yet.</p>
+              )}
+            </Tally>
+
+            {askWallets.map((h, i) => (
+              <Tally key={h.address} delay={4 + i}>
+                <p>
+                  <a href={`https://solscan.io/account/${h.address}`} target="_blank" rel="noreferrer" className="font-mono text-gecko hover:underline">
+                    {short(h.address)}
+                  </a>{" "}
+                  holds {n(h.pct, 2)}% of supply. It looks like {aOrAn(h.clsLabel)} <b>{h.clsLabel.toLowerCase()}</b>. Is it a team
+                  or treasury wallet?
+                </p>
+                <p className="mt-1 text-sm text-mute">Coingecko leaves team and treasury wallets out of circulating supply.</p>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <button className="btn btn-light" disabled={!rec.verification} onClick={() => answerWallet(h, true)}>
+                    Yes, leave it out
+                  </button>
+                  <button className="btn btn-line" onClick={() => answerWallet(h, false)}>
+                    No, it circulates
+                  </button>
+                </div>
+                {!rec.verification && <p className="mt-2 text-xs text-mute">Verify ownership first to change supply.</p>}
+              </Tally>
+            ))}
+
+            <Tally delay={6}>
+              <Endpoints rec={rec} />
+            </Tally>
+
+            <Tally delay={7}>
+              <Pack rec={rec} />
+            </Tally>
+
+            <Tally delay={8}>
+              <WatchCard rec={rec} onCheck={checkNow} />
+            </Tally>
+
+            <Tally delay={9}>
+              <SourcesCard rec={rec} />
+            </Tally>
+          </>
+        )}
+
+        {chat.map((m) => (m.from === "me" ? <Me key={m.id} text={m.text} /> : <Tally key={m.id}>{m.pending ? <Pending text={m.text} /> : <p className="whitespace-pre-line">{m.text}</p>}</Tally>))}
+        <div ref={bottom} />
+      </div>
+
+      <Dock disabled={running || !r} onAsk={ask} onRerun={run} running={running} />
     </div>
   );
 }
 
-function Header({ rec, onRerun, running }: { rec: TokenRecord; onRerun: () => void; running: boolean }) {
+// ---- chat shell -------------------------------------------------------------
+
+function Tally({ children, delay = 0 }: { children: React.ReactNode; delay?: number }) {
+  return (
+    <div className="rise flex gap-3" style={{ animationDelay: `${delay * 90}ms` }}>
+      <div className="pt-1">
+        <Logo size={28} />
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="mb-1.5 text-sm font-extrabold">Tally</div>
+        <div className="card p-4 leading-relaxed sm:p-5">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function Me({ text }: { text: string }) {
+  return (
+    <div className="rise flex justify-end">
+      <div className="max-w-[80%] rounded-[20px] rounded-br-md bg-[#ededed] px-4 py-2.5 font-semibold text-[#111]">{text}</div>
+    </div>
+  );
+}
+
+function Pending({ text }: { text: string }) {
+  return (
+    <p className="text-mute">
+      {text}
+      <span className="dots ml-1">
+        <span>.</span>
+        <span>.</span>
+        <span>.</span>
+      </span>
+    </p>
+  );
+}
+
+function Dock({ disabled, onAsk, onRerun, running }: { disabled: boolean; onAsk: (q: string) => void; onRerun: () => void; running: boolean }) {
+  const [v, setV] = useState("");
+  const chips = ["What should I fix first?", "Explain my circulating supply", "Am I ready to apply?"];
+  return (
+    <div className="fixed inset-x-0 bottom-0 z-20 bg-gradient-to-t from-ink via-ink to-transparent pt-10">
+      <div className="mx-auto max-w-[760px] px-4 pb-5">
+        <div className="mb-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
+          {chips.map((c) => (
+            <button key={c} className="pill" disabled={disabled} onClick={() => onAsk(c)}>
+              {c}
+            </button>
+          ))}
+          <button className="pill" disabled={running} onClick={onRerun}>
+            {running ? "Running…" : "Run the agent again"}
+          </button>
+          <Link href="/" className="pill">
+            Check another token
+          </Link>
+        </div>
+        <form
+          className="card flex items-center gap-2 p-2 pl-5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onAsk(v);
+            setV("");
+          }}
+        >
+          <input
+            value={v}
+            onChange={(e) => setV(e.target.value)}
+            disabled={disabled}
+            placeholder={disabled ? "Tally is working…" : "Ask Tally about this token, or paste another mint"}
+            className="min-w-0 flex-1 bg-transparent py-2.5 outline-none placeholder:text-mute"
+          />
+          <button className="btn btn-light px-4 py-2.5" disabled={disabled || !v.trim()} aria-label="Send">
+            ↑
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+// ---- agent messages -----------------------------------------------------------
+
+function WorkCard({ log, running, error, hasReport }: { log: Line[]; running: boolean; error: string; hasReport: boolean }) {
+  const [open, setOpen] = useState(false);
+  const steps = log.filter((l) => l.type === "step");
+  if (!running && !log.length && !error) return <p>{hasReport ? "Here's my last check on this token." : "Starting"}</p>;
+  if (!running && !error) {
+    return (
+      <div>
+        <button onClick={() => setOpen((o) => !o)} className="flex w-full items-center justify-between gap-3 text-left">
+          <span className="flex items-center gap-2">
+            <Tick /> Checked it in {steps.length} steps.
+          </span>
+          <span className="text-sm text-mute">{open ? "Hide" : "Show my work"}</span>
+        </button>
+        {open && <Steps log={log} running={false} />}
+      </div>
+    );
+  }
+  return (
+    <div>
+      <p>{error ? "I hit a problem." : "On it. Here's what I'm doing:"}</p>
+      <Steps log={log} running={running} />
+      {error && <p className="mt-3 text-bad">{error}</p>}
+    </div>
+  );
+}
+
+function Steps({ log, running }: { log: Line[]; running: boolean }) {
+  let lastStep = -1;
+  log.forEach((l, i) => l.type === "step" && (lastStep = i));
+  return (
+    <ol className="mt-3 space-y-1.5 text-[14px]">
+      {log.map((l, i) =>
+        l.type === "step" ? (
+          <li key={i} className="rise flex items-center gap-2.5 pt-1">
+            {running && i === lastStep ? <Spinner /> : <Tick />}
+            <span>{l.text}</span>
+          </li>
+        ) : (
+          <li key={i} className={`rise break-words pl-[26px] font-mono text-[12px] ${l.type === "warn" ? "text-warn" : "text-mute"}`}>
+            {l.text}
+          </li>
+        ),
+      )}
+    </ol>
+  );
+}
+
+function TokenCard({ rec }: { rec: TokenRecord }) {
   const r = rec.report;
   const v = VERDICT[r.verdict];
   return (
-    <div className="glass flex flex-wrap items-center gap-5 p-6">
-      {r.token.image && !r.token.image.includes("missing") ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={r.token.image} alt="" className="h-16 w-16 flex-none rounded-full bg-white/5" />
-      ) : (
-        <div className="grid h-16 w-16 flex-none place-items-center rounded-full bg-white/5 text-xl font-bold">
-          {r.token.symbol.slice(0, 2)}
+    <div>
+      <div className="flex items-center gap-4">
+        {r.token.image && !r.token.image.includes("missing") ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={r.token.image} alt="" className="h-12 w-12 flex-none rounded-full bg-card-2" />
+        ) : (
+          <div className="grid h-12 w-12 flex-none place-items-center rounded-full bg-card-2 font-extrabold">{r.token.symbol.slice(0, 2)}</div>
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-lg font-extrabold tracking-tight">
+            {r.token.name} <span className="text-mute">${r.token.symbol}</span>
+          </div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-mute">
+            <Copy text={r.token.mint} label={short(r.token.mint)} />
+            <span>Solana</span>
+            <span>·</span>
+            <span>{r.market.coingeckoId ? "On Coingecko" : "Not on Coingecko"}</span>
+          </div>
         </div>
-      )}
-      <div className="min-w-0 flex-1 basis-[calc(100%-6rem)] sm:basis-auto">
-        <h1 className="text-3xl font-bold tracking-tight">
-          {r.token.name} <span className="text-mute">${r.token.symbol}</span>
-        </h1>
-        <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-          <Copy text={r.token.mint} label={short(r.token.mint)} mono />
-          <span className={`chip ${v.cls}`}>{v.label}</span>
-          {rec.verification && <span className="chip border-gecko/50 text-gecko">✓ Owner verified</span>}
-          <span className="chip border-sol/40 text-[#c9a6ff]">Solana</span>
-          <span className="text-mute">Checked {new Date(r.runAt).toLocaleString()}</span>
-        </div>
+        <Ring score={r.score} />
       </div>
-      <ScoreRing score={r.score} />
-      <button className="btn btn-ghost" onClick={onRerun} disabled={running}>
-        {running ? "Running…" : "Run again"}
+      <div className="mt-5 rounded-2xl bg-card-2 p-4">
+        <div className={`text-xl font-extrabold tracking-tight ${v.c}`}>{v.t}</div>
+        <p className="mt-1.5 text-[15px] text-text/90">
+          {r.ai?.memo ?? `Readiness score ${r.score} out of 100. The fixes are below.`}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function Fixes({ rec }: { rec: TokenRecord }) {
+  const [all, setAll] = useState(false);
+  const checks = rec.report.checks;
+  const todo = checks.filter((c) => c.status !== "pass" && c.weight > 0).sort((a, b) => b.weight - a.weight);
+  const list = all ? checks : todo;
+  return (
+    <div>
+      <p>{todo.length ? `${todo.length} thing${todo.length > 1 ? "s" : ""} to sort out, most important first:` : "Nothing blocking. Every check I can run passes."}</p>
+      <ul className="mt-3 space-y-2">
+        {list.map((c) => (
+          <li key={c.id} className="flex gap-3 rounded-2xl bg-card-2 p-3.5">
+            <Dot s={c.status} />
+            <div>
+              <div className="font-bold">{c.label}</div>
+              <div className="mt-0.5 text-sm text-mute">{c.detail}</div>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <button className="mt-3 text-sm text-mute underline-offset-4 hover:text-text hover:underline" onClick={() => setAll((a) => !a)}>
+        {all ? "Show only the fixes" : `See all ${checks.length} checks`}
       </button>
     </div>
   );
 }
 
-function ScoreRing({ score }: { score: number }) {
-  const c = 2 * Math.PI * 30;
-  const col = score >= 80 ? "#4BCC00" : score >= 55 ? "#F5B301" : "#FF3A33";
+function SupplyCard({ rec }: { rec: TokenRecord }) {
+  const [open, setOpen] = useState(false);
+  const s = rec.report.supply;
+  const base = rec.report.chain.supply || 1;
+  const seg = [
+    { k: "Circulating", v: s.circulating, c: "bg-gecko" },
+    { k: "Locked or vesting", v: s.locked, c: "bg-warn" },
+    { k: "Left out by you", v: s.confirmedExcluded, c: "bg-mute" },
+    { k: "Burned", v: s.burned, c: "bg-bad" },
+  ];
   return (
-    <div className="relative h-20 w-20 flex-none" title="Listing readiness score">
-      <svg viewBox="0 0 72 72" className="h-full w-full -rotate-90">
-        <circle cx="36" cy="36" r="30" fill="none" stroke="rgba(148,163,184,.15)" strokeWidth="7" />
-        <circle
-          cx="36"
-          cy="36"
-          r="30"
-          fill="none"
-          stroke={col}
-          strokeWidth="7"
-          strokeLinecap="round"
-          strokeDasharray={c}
-          strokeDashoffset={c * (1 - score / 100)}
-          style={{ transition: "stroke-dashoffset 1s ease-out" }}
-        />
-      </svg>
-      <div className="absolute inset-0 grid place-items-center">
-        <div className="text-center leading-none">
-          <div className="text-xl font-bold">{score}</div>
-          <div className="text-[10px] text-mute">/100</div>
+    <div>
+      <p>
+        By Coingecko&apos;s rules your circulating supply is <b className="text-gecko">{n(s.circulating)}</b> out of {n(s.total)} total.
+      </p>
+      <div className="mt-4 flex h-3 overflow-hidden rounded-full bg-card-2">
+        {seg.map((x) => (x.v > 0 ? <div key={x.k} className={x.c} style={{ width: `${(x.v / base) * 100}%` }} title={x.k} /> : null))}
+      </div>
+      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm">
+        {seg.map((x) => (
+          <span key={x.k} className="flex items-center gap-2 text-mute">
+            <span className={`h-2 w-2 rounded-full ${x.c}`} />
+            {x.k} <span className="font-mono text-text">{n(x.v)}</span>
+          </span>
+        ))}
+      </div>
+      {s.pendingReview > 0 && (
+        <p className="mt-3 text-sm text-warn">
+          {n(s.pendingReview)} sits in wallets I need you to confirm. I&apos;ll ask about them below.
+        </p>
+      )}
+      <button className="mt-3 text-sm text-mute underline-offset-4 hover:text-text hover:underline" onClick={() => setOpen((o) => !o)}>
+        {open ? "Hide the holders" : `Show who holds it (top ${rec.report.holders.length})`}
+      </button>
+      {open && (
+        <ul className="mt-3 divide-y divide-line rounded-2xl bg-card-2">
+          {rec.report.holders.map((h) => (
+            <li key={h.address} className="flex items-center gap-3 px-4 py-3 text-sm">
+              <a href={`https://solscan.io/account/${h.address}`} target="_blank" rel="noreferrer" className="w-24 flex-none font-mono text-mute hover:text-text">
+                {short(h.address)}
+              </a>
+              <span className="min-w-0 flex-1 truncate" title={h.evidence.map((e) => e.text).join(" · ")}>
+                {h.clsLabel}
+              </span>
+              <span className="w-16 flex-none text-right font-mono">{n(h.pct, 2)}%</span>
+              <span className={`w-20 flex-none text-right text-xs ${h.circulating === true ? "text-gecko" : "text-warn"}`}>
+                {h.circulating === true ? "circulating" : h.circulating === false ? "left out" : "confirm"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function Endpoints({ rec }: { rec: TokenRecord }) {
+  const [o, setO] = useState("");
+  useEffect(() => setO(window.location.origin), []);
+  return (
+    <div>
+      <p>
+        Here&apos;s the supply endpoint for Coingecko&apos;s form. Each call re-reads Solana, so unlocks and burns show up
+        without you touching anything.
+      </p>
+      <div className="mt-4 space-y-2">
+        {[
+          ["Circulating supply", `${o}/api/supply/${rec.mint}/circulating`],
+          ["Total supply", `${o}/api/supply/${rec.mint}/total`],
+        ].map(([k, u]) => (
+          <div key={k} className="flex items-center gap-3 rounded-2xl bg-card-2 p-3.5">
+            <div className="min-w-0 flex-1">
+              <div className="label">{k}</div>
+              <a href={u} target="_blank" rel="noreferrer" className="block truncate font-mono text-[13px] text-gecko hover:underline">
+                {u}
+              </a>
+            </div>
+            <Copy text={u} label="Copy" />
+          </div>
+        ))}
+      </div>
+      <p className="mt-2 text-xs text-mute">{rec.verification ? "Published with the token owner's signature." : "Not yet signed by the token's owner."}</p>
+    </div>
+  );
+}
+
+function Pack({ rec }: { rec: TokenRecord }) {
+  const [open, setOpen] = useState(false);
+  const [o, setO] = useState("");
+  useEffect(() => setO(window.location.origin), []);
+  const r = rec.report;
+  const uncirc = [...r.holders.filter((h) => h.cls === "lock").map((h) => `${h.address} (${h.clsLabel})`), ...rec.excluded.map((x) => `${x.address} (${x.reason})`)];
+  const fields: [string, string][] = [
+    ["Name", r.token.name],
+    ["Ticker", r.token.symbol],
+    ["Chain", "Solana"],
+    ["Contract address", r.token.mint],
+    ["Decimals", String(r.token.decimals)],
+    ["Max supply", r.chain.mintAuthority ? "Not fixed (mint authority is live)" : n(r.chain.supply, 9)],
+    ["Total supply", n(r.supply.total, 9)],
+    ["Circulating supply", n(r.supply.circulating, 9)],
+    ["Circulating supply API", `${o}/api/supply/${r.token.mint}/circulating`],
+    ["Total supply API", `${o}/api/supply/${r.token.mint}/total`],
+    ["Burn wallets", r.holders.filter((h) => h.cls === "burn").map((h) => h.address).join("\n") || "None"],
+    ["Locked / treasury wallets", uncirc.join("\n") || "None"],
+    ["Explorer", `https://solscan.io/token/${r.token.mint}`],
+    ["Pools", r.market.pools.slice(0, 3).map((p) => `https://www.geckoterminal.com/solana/pools/${p.address}`).join("\n") || "None yet"],
+    ["Website", r.info.websites.join("\n") || "[Add your website]"],
+    ["X", r.info.twitter ? `https://x.com/${r.info.twitter}` : "[Add your X account]"],
+  ];
+  return (
+    <div>
+      <p>Your listing pack is ready: every answer for Coingecko&apos;s listing and supply forms, plus a project description. You review it and submit it yourself.</p>
+      <button className="btn btn-light mt-4" onClick={() => setOpen((x) => !x)}>
+        {open ? "Close the pack" : "Open listing pack"}
+      </button>
+      {open && (
+        <div className="rise mt-4 space-y-2">
+          {fields.map(([k, v]) => (
+            <div key={k} className="flex items-start gap-3 rounded-2xl bg-card-2 p-3.5">
+              <div className="min-w-0 flex-1">
+                <div className="label">{k}</div>
+                <div className="mt-0.5 whitespace-pre-wrap break-all font-mono text-[13px]">{v}</div>
+              </div>
+              <Copy text={v} label="Copy" />
+            </div>
+          ))}
+          <div className="rounded-2xl bg-card-2 p-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="label">Project description · third person, 400+ characters</div>
+              <Copy text={r.ai?.description ?? ""} label="Copy" />
+            </div>
+            <p className="mt-2 text-[15px] leading-relaxed">{r.ai?.description || "Run the agent again to draft this."}</p>
+            {r.ai?.description && <p className="mt-2 text-xs text-mute">{r.ai.description.length} characters. AI draft from Coingecko&apos;s token info: check every line before you send it.</p>}
+          </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+function WatchCard({ rec, onCheck }: { rec: TokenRecord; onCheck: () => void }) {
+  const last = rec.watch.events[0];
+  return (
+    <div>
+      <p>I&apos;ll re-check this token&apos;s supply every day on my own{rec.report.market.coingeckoId ? " and compare it with what Coingecko shows" : ""}.</p>
+      {last && (
+        <div className="mt-4 rounded-2xl bg-card-2 p-4 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <b className={last.kind === "cg_drift" || last.kind === "error" ? "text-bad" : last.kind === "supply_change" ? "text-warn" : "text-gecko"}>{last.title}</b>
+            <span className="text-xs text-mute">{new Date(last.at).toLocaleString()}</span>
+          </div>
+          <p className="mt-1 text-mute">{last.detail}</p>
+          {last.draft && (
+            <details className="mt-2">
+              <summary className="cursor-pointer text-gecko">Draft supply update for Coingecko</summary>
+              <pre className="mt-2 whitespace-pre-wrap font-mono text-xs">{last.draft}</pre>
+              <div className="mt-2">
+                <Copy text={last.draft} label="Copy draft" />
+              </div>
+            </details>
+          )}
+        </div>
+      )}
+      <div className="mt-4">
+        <button className="btn btn-line" onClick={onCheck}>
+          Check now
+        </button>
       </div>
     </div>
   );
 }
 
-function Memo({ rec }: { rec: TokenRecord }) {
+function SourcesCard({ rec }: { rec: TokenRecord }) {
+  const [open, setOpen] = useState(false);
   const r = rec.report;
-  const fixes = r.checks.filter((c) => c.status !== "pass" && c.weight > 0).sort((a, b) => b.weight - a.weight);
   return (
-    <section className="glass p-6">
-      <h2 className="text-lg font-semibold">The agent&apos;s memo</h2>
-      {r.ai?.memo ? (
-        <p className="mt-3 leading-relaxed text-slate-200">{r.ai.memo}</p>
-      ) : (
-        <p className="mt-3 text-mute">No AI memo for this run. The checks below still apply.</p>
+    <div className="text-sm">
+      <button onClick={() => setOpen((o) => !o)} className="flex w-full items-center justify-between gap-3 text-left">
+        <span>
+          Every number above came from {r.sources.length} Coingecko API calls and Solana mainnet, checked {new Date(r.runAt).toLocaleString()}.
+        </span>
+        <span className="flex-none text-mute">{open ? "Hide" : "Sources"}</span>
+      </button>
+      {open && (
+        <ul className="mt-3 space-y-1 font-mono text-xs text-mute">
+          {r.sources.map((s, i) => (
+            <li key={i} className="break-all">
+              {s.label}: {s.url.replace("https://pro-api.coingecko.com/api/v3", "")}
+            </li>
+          ))}
+          <li>Solana RPC: mint account, holder accounts, recent transactions, launch transaction</li>
+        </ul>
       )}
-      {fixes.length > 0 && (
-        <div className="mt-5">
-          <div className="text-sm font-semibold text-mute">Fix first</div>
-          <ol className="mt-2 space-y-1.5 text-sm">
-            {fixes.slice(0, 4).map((f, i) => (
-              <li key={f.id} className="flex gap-2">
-                <span className="text-mute">{i + 1}.</span>
-                <span>
-                  <b>{f.label}</b>: <span className="text-mute">{f.detail}</span>
-                </span>
-              </li>
-            ))}
-          </ol>
-        </div>
-      )}
-    </section>
+      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <Attribution compact />
+        <a className="text-mute hover:text-text" href={`https://www.geckoterminal.com/solana/tokens/${rec.mint}`} target="_blank" rel="noreferrer">
+          GeckoTerminal ↗
+        </a>
+        <a className="text-mute hover:text-text" href={`https://solscan.io/token/${rec.mint}`} target="_blank" rel="noreferrer">
+          Solscan ↗
+        </a>
+      </div>
+    </div>
   );
 }
 
-// ---- wallet helpers -------------------------------------------------------
+// ---- bits -------------------------------------------------------------------
 
 function phantom(): any {
   const w = window as any;
@@ -251,7 +665,7 @@ function phantom(): any {
 
 async function signAction(action: string, mint: string, extra: string[] = []) {
   const p = phantom();
-  if (!p) throw new Error("Phantom not found. Open this page in a browser with the Phantom extension, or in Phantom's in-app browser.");
+  if (!p) throw new Error("Phantom isn't installed in this browser. Open the page in a browser with Phantom, or in Phantom's own browser.");
   const { publicKey } = await p.connect();
   const wallet = publicKey.toString();
   const message = [
@@ -261,441 +675,64 @@ async function signAction(action: string, mint: string, extra: string[] = []) {
     `Issued: ${new Date().toISOString()}`,
     ...extra,
     "",
-    "Signing this proves you control this wallet. It is not a transaction and costs nothing.",
+    "Signing proves you control this wallet. It is not a transaction and costs nothing.",
   ].join("\n");
   const { signature } = await p.signMessage(new TextEncoder().encode(message), "utf8");
   return { message, signature: bs58.encode(signature), wallet };
 }
 
-function Ownership({ rec, onChange }: { rec: TokenRecord; onChange: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState("");
-  const verify = async () => {
-    setBusy(true);
-    setMsg("");
-    try {
-      const s = await signAction("verify ownership", rec.mint);
-      const res = await fetch("/api/verify", { method: "POST", body: JSON.stringify(s) });
-      const j = await res.json();
-      if (!res.ok) throw new Error(j.error);
-      setMsg("");
-      onChange();
-    } catch (e) {
-      setMsg((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const v = rec.verification;
-  return (
-    <section className="glass p-6">
-      <h2 className="text-lg font-semibold">Ownership</h2>
-      {v ? (
-        <div className="mt-3">
-          <div className="flex items-center gap-2 text-gecko">
-            <Tick /> Verified by the token&apos;s own wallet
-          </div>
-          <p className="mt-2 text-sm text-mute">
-            {short(v.wallet)} signed on {new Date(v.at).toLocaleString()} · matched as: {v.matchedAs}. The supply endpoint is
-            marked as published by the token&apos;s creator.
-          </p>
-        </div>
-      ) : (
-        <>
-          <p className="mt-3 text-sm text-mute">
-            The founder proves control by signing a message with one of these wallets. Nothing is sent on-chain.
-          </p>
-          <ul className="mt-3 space-y-1.5 text-sm">
-            {rec.report.owners.length ? (
-              rec.report.owners.map((o) => (
-                <li key={o.wallet + o.why} className="flex flex-wrap items-center gap-2">
-                  <a href={o.url} target="_blank" rel="noreferrer" className="font-mono text-gecko hover:underline">
-                    {short(o.wallet)}
-                  </a>
-                  <span className="text-mute">{o.why}</span>
-                </li>
-              ))
-            ) : (
-              <li className="text-mute">No creator wallet found for this token.</li>
-            )}
-          </ul>
-          <button className="btn btn-primary mt-4" onClick={verify} disabled={busy || !rec.report.owners.length}>
-            {busy ? "Waiting for Phantom…" : "Verify ownership with Phantom"}
-          </button>
-          {msg && <p className="mt-3 text-sm text-bad">{msg}</p>}
-        </>
-      )}
-    </section>
-  );
-}
+const aOrAn = (s: string) => (/^[aeiou]/i.test(s) ? "an" : "a");
 
-function Checks({ checks }: { checks: Check[] }) {
+function Ring({ score }: { score: number }) {
+  const c = 2 * Math.PI * 22;
+  const col = score >= 80 ? "#4BCC00" : score >= 55 ? "#E0A326" : "#E5534B";
   return (
-    <section className="glass p-6">
-      <h2 className="text-lg font-semibold">Readiness checks</h2>
-      <p className="mt-1 text-sm text-mute">
-        Coingecko keeps its exact criteria private but names active trading on a tracked exchange, liquidity, team presence
-        and project maturity. Thresholds marked as Tally&apos;s guide are our own.
-      </p>
-      <div className="mt-4 grid gap-3 md:grid-cols-2">
-        {checks.map((c) => (
-          <div key={c.id} className="rounded-2xl border border-line p-4">
-            <div className="flex items-center gap-2 font-semibold">
-              <StatusDot s={c.status} /> {c.label}
-            </div>
-            <p className="mt-1.5 text-sm text-mute">{c.detail}</p>
-            {c.source && <p className="mt-1 text-xs text-mute/70">Source: {c.source}</p>}
-          </div>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function Supply({ rec }: { rec: TokenRecord }) {
-  const s = rec.report.supply;
-  const [origin, setOrigin] = useState("");
-  useEffect(() => setOrigin(window.location.origin), []);
-  const circ = `${origin}/api/supply/${rec.mint}/circulating`;
-  const total = `${origin}/api/supply/${rec.mint}/total`;
-  const rows: [string, number, string][] = [
-    ["Mint supply on Solana", rec.report.chain.supply, ""],
-    ["Burned (incinerator)", -s.burned, "text-bad"],
-    ["Total supply", s.total, "font-semibold"],
-    ["Locked or vesting", -s.locked, "text-warn"],
-    ["Excluded by founder (team, treasury)", -s.confirmedExcluded, "text-warn"],
-    ["Circulating supply", s.circulating, "font-bold text-gecko"],
-  ];
-  return (
-    <section className="glass grid gap-6 p-6 lg:grid-cols-2">
-      <div className="min-w-0">
-        <h2 className="text-lg font-semibold">Circulating supply, the Coingecko way</h2>
-        <p className="mt-1 text-sm text-mute">Total minus burned; circulating is total minus locked, vested, treasury and foundation wallets.</p>
-        <table className="mt-4 w-full text-sm">
-          <tbody>
-            {rows.map(([k, v, c]) => (
-              <tr key={k} className="border-b border-line last:border-0">
-                <td className="py-2 text-mute">{k}</td>
-                <td className={`py-2 text-right font-mono ${c}`}>{v === 0 ? "0" : n(v, 4)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {s.pendingReview > 0 && (
-          <p className="mt-3 rounded-xl border border-warn/30 bg-warn/5 p-3 text-sm text-warn">
-            {n(s.pendingReview, 0)} tokens sit in wallets the founder should confirm. If they are team or treasury, circulating
-            becomes {n(s.circulatingIfConfirmed, 0)}.
-          </p>
-        )}
-        {rec.report.market.cgCirculating !== null && (
-          <p className="mt-3 text-sm text-mute">
-            Coingecko currently shows circulating {n(rec.report.market.cgCirculating, 0)}.
-          </p>
-        )}
-      </div>
-      <div className="min-w-0">
-        <h3 className="font-semibold">Supply endpoints for the Coingecko form</h3>
-        <p className="mt-1 text-sm text-mute">
-          Live: each call re-reads Solana, so unlocks and burns show up without anyone touching it. Returns a plain number.
-        </p>
-        <div className="mt-4 space-y-3">
-          <Endpoint label="Circulating supply API" url={circ} />
-          <Endpoint label="Total supply API" url={total} />
-        </div>
-        <p className="mt-3 text-xs text-mute">
-          {rec.verification ? "Published with the token creator's signature." : "Not yet verified by the token's owner."}
-        </p>
-      </div>
-    </section>
-  );
-}
-
-function Endpoint({ label, url }: { label: string; url: string }) {
-  return (
-    <div className="rounded-2xl border border-line p-3">
-      <div className="text-xs text-mute">{label}</div>
-      <div className="mt-1 flex items-center gap-2">
-        <a href={url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate font-mono text-sm text-gecko hover:underline">
-          {url}
-        </a>
-        <Copy text={url} label="Copy" />
-      </div>
+    <div className="relative h-14 w-14 flex-none" title="Readiness score">
+      <svg viewBox="0 0 52 52" className="h-full w-full -rotate-90">
+        <circle cx="26" cy="26" r="22" fill="none" stroke="#242424" strokeWidth="5" />
+        <circle cx="26" cy="26" r="22" fill="none" stroke={col} strokeWidth="5" strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - score / 100)} style={{ transition: "stroke-dashoffset 1s ease-out" }} />
+      </svg>
+      <div className="absolute inset-0 grid place-items-center text-sm font-extrabold">{score}</div>
     </div>
   );
 }
 
-function Holders({ rec, onChange }: { rec: TokenRecord; onChange: () => void }) {
-  const [busy, setBusy] = useState<string | null>(null);
-  const [msg, setMsg] = useState("");
-  const excluded = new Set(rec.excluded.map((x) => x.address));
-  const toggle = async (h: Holder) => {
-    setBusy(h.address);
-    setMsg("");
-    try {
-      const line = excluded.has(h.address) ? `Include: ${h.address}` : `Exclude: ${h.address} | ${h.cls === "creator" ? "Team / creator wallet" : "Treasury or team wallet"}`;
-      const s = await signAction("update supply wallets", rec.mint, [line]);
-      const res = await fetch("/api/exclude", { method: "POST", body: JSON.stringify(s) });
-      const j = await res.json();
-      if (!res.ok) throw new Error(j.error);
-      setMsg("Saved. Run the agent again to refresh the numbers; the live endpoint already uses the change.");
-      onChange();
-    } catch (e) {
-      setMsg((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  };
-  const holders = rec.report.holders;
-  return (
-    <section className="glass p-6">
-      <h2 className="text-lg font-semibold">Who holds the supply</h2>
-      <p className="mt-1 text-sm text-mute">
-        Top {holders.length} holders from Coingecko, each labelled by the agent from Solana account data. Wallets marked
-        &quot;confirm&quot; need the verified founder to say whether they are team or treasury.
-      </p>
-      {msg && <p className="mt-3 text-sm text-warn">{msg}</p>}
-      {holders.length === 0 ? (
-        <p className="mt-4 text-sm text-mute">No holder data yet.</p>
-      ) : (
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[760px] text-sm">
-            <thead className="text-left text-xs text-mute">
-              <tr>
-                <th className="py-2 pr-2">#</th>
-                <th className="py-2 pr-2">Wallet</th>
-                <th className="py-2 pr-2">What it is</th>
-                <th className="py-2 pr-2 text-right">Share</th>
-                <th className="py-2 pr-2">Counts as</th>
-                <th className="py-2 pr-2">Evidence</th>
-              </tr>
-            </thead>
-            <tbody>
-              {holders.map((h) => (
-                <tr key={h.address} className="border-t border-line align-top">
-                  <td className="py-2.5 pr-2 text-mute">{h.rank}</td>
-                  <td className="py-2.5 pr-2 font-mono">{short(h.address)}</td>
-                  <td className="py-2.5 pr-2">
-                    <span className={`chip ${CLS_COLOR[h.cls]}`}>{h.clsLabel}</span>
-                  </td>
-                  <td className="py-2.5 pr-2 text-right font-mono">{n(h.pct)}%</td>
-                  <td className="py-2.5 pr-2">
-                    {h.circulating === true ? (
-                      <span className="text-gecko">Circulating</span>
-                    ) : h.circulating === false ? (
-                      <span className="text-warn">Excluded</span>
-                    ) : (
-                      <span className="text-warn">Confirm</span>
-                    )}
-                    {rec.verification && (h.circulating === "ask" || excluded.has(h.address)) && (
-                      <button
-                        className="ml-2 text-xs text-mute underline hover:text-white"
-                        onClick={() => toggle(h)}
-                        disabled={busy === h.address}
-                      >
-                        {busy === h.address ? "Signing…" : excluded.has(h.address) ? "Count it again" : "Mark as team/treasury"}
-                      </button>
-                    )}
-                  </td>
-                  <td className="py-2.5 pr-2 text-xs text-mute">
-                    {h.evidence.map((e, i) => (
-                      <div key={i}>
-                        {e.url ? (
-                          <a href={e.url} target="_blank" rel="noreferrer" className="hover:text-white hover:underline">
-                            {e.text} ↗
-                          </a>
-                        ) : (
-                          e.text
-                        )}
-                      </div>
-                    ))}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <div className="mt-4">
-        <Attribution compact />
-      </div>
-    </section>
-  );
-}
-
-function Application({ rec }: { rec: TokenRecord }) {
-  const r = rec.report;
-  const [origin, setOrigin] = useState("");
-  useEffect(() => setOrigin(window.location.origin), []);
-  const uncirculated = [
-    ...r.holders.filter((h) => h.cls === "lock").map((h) => `${h.address} (${h.clsLabel})`),
-    ...rec.excluded.map((x) => `${x.address} (${x.reason})`),
-  ];
-  const burn = r.holders.filter((h) => h.cls === "burn").map((h) => h.address);
-  const fields: [string, string][] = [
-    ["Coin / token name", r.token.name],
-    ["Ticker", r.token.symbol],
-    ["Blockchain", "Solana"],
-    ["Contract address", r.token.mint],
-    ["Decimals", String(r.token.decimals)],
-    ["Max supply", r.chain.mintAuthority ? "Not fixed: mint authority is still live" : n(r.chain.supply, 9)],
-    ["Total supply", n(r.supply.total, 9)],
-    ["Circulating supply", n(r.supply.circulating, 9)],
-    ["Circulating supply API", `${origin}/api/supply/${r.token.mint}/circulating`],
-    ["Total supply API", `${origin}/api/supply/${r.token.mint}/total`],
-    ["Burn wallet addresses", burn.join("\n") || "None"],
-    ["Locked / vested / treasury wallet addresses", uncirculated.join("\n") || "None"],
-    ["Explorer", `https://solscan.io/token/${r.token.mint}`],
-    ["Trading pools", r.market.pools.slice(0, 3).map((p) => `https://www.geckoterminal.com/solana/pools/${p.address}`).join("\n") || "None yet"],
-    ["Website", r.info.websites.join("\n") || "[Founder: add website]"],
-    ["X (Twitter)", r.info.twitter ? `https://x.com/${r.info.twitter}` : "[Founder: add X account]"],
-    ["Telegram", r.info.telegram ? `https://t.me/${r.info.telegram}` : "[Optional]"],
-  ];
-  return (
-    <section className="glass p-6">
-      <h2 className="text-lg font-semibold">Listing pack</h2>
-      <p className="mt-1 text-sm text-mute">
-        Answers for Coingecko&apos;s New Coin Listing form and Token Supply form, filled from the data above. The founder
-        reviews, edits and submits on Coingecko. Tally never submits for you.
-      </p>
-      <div className="mt-4 grid gap-3 md:grid-cols-2">
-        {fields.map(([k, v]) => (
-          <div key={k} className="rounded-2xl border border-line p-3">
-            <div className="flex items-center justify-between gap-2 text-xs text-mute">
-              {k} <Copy text={v} label="Copy" />
-            </div>
-            <div className="mt-1 whitespace-pre-wrap break-all font-mono text-sm">{v}</div>
-          </div>
-        ))}
-      </div>
-      <div className="mt-3 rounded-2xl border border-line p-4">
-        <div className="flex items-center justify-between gap-2 text-xs text-mute">
-          Project description (third person, 400+ characters, as Coingecko asks) <Copy text={r.ai?.description ?? ""} label="Copy" />
-        </div>
-        <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">
-          {r.ai?.description || "No AI draft for this run. Run the agent again."}
-        </p>
-        {r.ai?.description && <p className="mt-2 text-xs text-mute">{r.ai.description.length} characters · AI draft from Coingecko token info. Check every line.</p>}
-      </div>
-    </section>
-  );
-}
-
-function Watch({ rec, onChange }: { rec: TokenRecord; onChange: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const check = async () => {
-    setBusy(true);
-    await fetch(`/api/watch/${rec.mint}`, { method: "POST" }).catch(() => null);
-    await onChange();
-    setBusy(false);
-  };
-  return (
-    <section className="glass p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">Supply watch</h2>
-          <p className="mt-1 text-sm text-mute">
-            Runs every day on its own. Last check: {rec.watch.lastCheckedAt ? new Date(rec.watch.lastCheckedAt).toLocaleString() : "never"}.
-          </p>
-        </div>
-        <button className="btn btn-ghost" onClick={check} disabled={busy}>
-          {busy ? "Checking…" : "Check now"}
-        </button>
-      </div>
-      <ol className="mt-4 space-y-3">
-        {rec.watch.events.length === 0 && <li className="text-sm text-mute">No events yet.</li>}
-        {rec.watch.events.map((e, i) => (
-          <WatchRow key={i} e={e} />
-        ))}
-      </ol>
-    </section>
-  );
-}
-
-function WatchRow({ e }: { e: WatchEvent }) {
-  const col = e.kind === "cg_drift" || e.kind === "error" ? "text-bad" : e.kind === "supply_change" ? "text-warn" : "text-gecko";
-  return (
-    <li className="slot-in rounded-2xl border border-line p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className={`font-semibold ${col}`}>{e.title}</span>
-        <span className="text-xs text-mute">{new Date(e.at).toLocaleString()}</span>
-      </div>
-      <p className="mt-1 text-sm text-mute">{e.detail}</p>
-      {e.draft && (
-        <details className="mt-2">
-          <summary className="cursor-pointer text-sm text-gecko">Draft supply update request</summary>
-          <pre className="mt-2 whitespace-pre-wrap rounded-xl bg-black/30 p-3 font-mono text-xs">{e.draft}</pre>
-          <Copy text={e.draft} label="Copy draft" />
-        </details>
-      )}
-    </li>
-  );
-}
-
-function Sources({ rec }: { rec: TokenRecord }) {
-  return (
-    <section className="glass p-6">
-      <h2 className="text-lg font-semibold">Where every number came from</h2>
-      <ul className="mt-3 space-y-1 font-mono text-xs text-mute">
-        {rec.report.sources.map((s, i) => (
-          <li key={i} className="break-all">
-            {new Date(s.fetchedAt).toLocaleTimeString()} · {s.label} · GET {s.url.replace("https://pro-api.coingecko.com/api/v3", "")}
-          </li>
-        ))}
-        <li>Solana mainnet RPC · getAccountInfo, getMultipleAccounts, getTokenAccountsByOwner, getSignaturesForAddress, getTransaction</li>
-      </ul>
-      <div className="mt-4 flex flex-wrap gap-4 text-sm">
-        <a className="text-gecko hover:underline" href={`https://www.geckoterminal.com/solana/tokens/${rec.mint}`} target="_blank" rel="noreferrer">
-          Token on GeckoTerminal ↗
-        </a>
-        <a className="text-gecko hover:underline" href={`https://solscan.io/token/${rec.mint}`} target="_blank" rel="noreferrer">
-          Token on Solscan ↗
-        </a>
-        {rec.report.market.coingeckoId && (
-          <a className="text-gecko hover:underline" href={`https://www.coingecko.com/en/coins/${rec.report.market.coingeckoId}`} target="_blank" rel="noreferrer">
-            Coingecko page ↗
-          </a>
-        )}
-      </div>
-      <div className="mt-4">
-        <Attribution />
-      </div>
-    </section>
-  );
-}
-
-// ---- small bits -------------------------------------------------------------
-
-function Copy({ text, label, mono }: { text: string; label: string; mono?: boolean }) {
+function Copy({ text, label }: { text: string; label: string }) {
   const [ok, setOk] = useState(false);
   return (
     <button
       type="button"
-      onClick={() => {
+      onClick={() =>
         navigator.clipboard.writeText(text).then(() => {
           setOk(true);
           setTimeout(() => setOk(false), 1200);
-        });
-      }}
-      className={`chip flex-none hover:border-gecko/50 ${mono ? "font-mono" : ""}`}
+        })
+      }
+      className="pill px-2.5 py-1 text-xs"
     >
       {ok ? "Copied" : label}
     </button>
   );
 }
 
-function StatusDot({ s }: { s: "pass" | "warn" | "fail" }) {
-  if (s === "pass") return <Tick />;
-  return <span className={`inline-block h-2.5 w-2.5 flex-none rounded-full ${s === "warn" ? "bg-warn" : "bg-bad"}`} />;
+function Dot({ s }: { s: "pass" | "warn" | "fail" }) {
+  if (s === "pass")
+    return (
+      <span className="mt-0.5">
+        <Tick />
+      </span>
+    );
+  return <span className={`mt-1.5 h-2.5 w-2.5 flex-none rounded-full ${s === "warn" ? "bg-warn" : "bg-bad"}`} />;
 }
 
 function Tick() {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" className="draw-check flex-none" aria-hidden>
+    <svg width="16" height="16" viewBox="0 0 16 16" className="draw flex-none" aria-hidden>
       <path d="M3 8.5l3.2 3L13 4.5" fill="none" stroke="#4BCC00" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
 
 function Spinner() {
-  return <span className="inline-block h-4 w-4 flex-none animate-spin rounded-full border-2 border-gecko/30 border-t-gecko" />;
+  return <span className="inline-block h-4 w-4 flex-none animate-spin rounded-full border-2 border-gecko/25 border-t-gecko" />;
 }

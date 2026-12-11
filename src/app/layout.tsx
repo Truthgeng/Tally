@@ -2,11 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import "./globals.css";
 import { Attribution } from "@/components/Attribution";
+import { Logo } from "@/components/Logo";
 
 export const metadata: Metadata = {
-  title: "Tally · the listing agent for Solana tokens",
+  title: "Tally · get your Solana token listed on Coingecko",
   description:
-    "Paste a Solana mint. Tally checks listing readiness, labels the big wallets, works out circulating supply the Coingecko way, hosts your supply endpoint and keeps watching after you list.",
+    "Chat with Tally, an agent that prepares your Solana token for a Coingecko listing: readiness, holder labels, circulating supply, supply endpoints and a daily watch.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -15,47 +16,41 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap"
           rel="stylesheet"
         />
       </head>
       <body className="min-h-screen">
-        <div className="glow" aria-hidden />
-        <div className="grain" aria-hidden />
-        <header className="fixed inset-x-0 top-0 z-30 border-b border-line bg-ink/70 backdrop-blur-xl">
-          <nav className="mx-auto flex h-16 max-w-[1240px] flex-nowrap items-center gap-3 px-5">
-            <Link href="/" className="flex flex-none items-center gap-2 font-bold tracking-tight">
-              <Mark />
-              <span className="text-lg">Tally</span>
+        <header className="sticky top-0 z-30 border-b border-line bg-ink/85 backdrop-blur">
+          <nav className="mx-auto flex h-16 max-w-[1120px] flex-nowrap items-center gap-6 px-5">
+            <Link href="/" className="flex flex-none items-center gap-2.5">
+              <Logo />
+              <span className="text-[17px] font-extrabold tracking-wide">TALLY</span>
             </Link>
-            <span className="chip hidden flex-none border-sol/40 text-[#c9a6ff] sm:inline-flex">● Solana</span>
-            <div className="ml-auto flex flex-nowrap items-center gap-2">
-              <Link href="/#scout" className="btn btn-ghost hidden md:inline-flex">
+            <div className="hidden flex-1 justify-center gap-7 text-sm font-medium text-mute md:flex">
+              <Link href="/#unlisted" className="hover:text-text">
                 Unlisted tokens
               </Link>
-              <Link href="/#run" className="btn btn-primary">
-                Run the agent
+              <Link href="/#how" className="hover:text-text">
+                How it works
+              </Link>
+              <Link href="/#faq" className="hover:text-text">
+                FAQ
               </Link>
             </div>
+            <Link href="/#start" className="btn btn-light ml-auto md:ml-0">
+              Check a token
+            </Link>
           </nav>
         </header>
-        <main className="relative z-10 pt-16">{children}</main>
-        <footer className="relative z-10 mt-24 border-t border-line">
-          <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-4 px-5 py-8 text-sm text-mute">
+        <main>{children}</main>
+        <footer className="mt-20 border-t border-line">
+          <div className="mx-auto flex max-w-[1120px] flex-wrap items-center justify-between gap-4 px-5 py-8 text-sm text-mute">
             <span>Tally drafts. The founder decides what to submit to Coingecko.</span>
             <Attribution />
           </div>
         </footer>
       </body>
     </html>
-  );
-}
-
-function Mark() {
-  return (
-    <svg width="26" height="26" viewBox="0 0 26 26" className="flex-none" aria-hidden>
-      <rect width="26" height="26" rx="8" fill="#4BCC00" />
-      <path d="M7 8h12M13 8v11M8.5 13.5h3M14.5 13.5h3" stroke="#062100" strokeWidth="2.4" strokeLinecap="round" />
-    </svg>
   );
 }
