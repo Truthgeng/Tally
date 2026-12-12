@@ -49,7 +49,7 @@ export default function Home() {
             ["Tells you if you're ready", "Coingecko wants active trading on an exchange it tracks, real liquidity, a website and socials, and no live mint authority. Tally checks each one and tells you what to fix first."],
             ["Sorts out your supply", "It labels your biggest wallets: pools, vesting locks, burns, your own wallet. Then it works out circulating supply the way Coingecko counts it, asking you about anything it can't be sure of."],
             ["Gives you the endpoint", "Coingecko's form asks for a link that returns your circulating supply as a plain number. Tally hosts it, read live from Solana, so you don't pay a developer to build one."],
-            ["Keeps watching", "Every day it re-reads your supply. When tokens unlock or get burned, the endpoint updates by itself, and if Coingecko's number drifts it drafts the correction for you."],
+            ["Keeps watching", "About every 15 minutes it re-reads your supply and warns you on Telegram before unlocks. When tokens unlock or get burned, the endpoint updates by itself, and if Coingecko's number drifts it drafts the correction for you."],
           ].map(([h, p]) => (
             <div key={h} className="card p-7">
               <h3 className="text-xl font-extrabold tracking-tight">{h}</h3>

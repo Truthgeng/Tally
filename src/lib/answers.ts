@@ -36,7 +36,7 @@ export function plainAnswer(rec: TokenRecord, question: string): string {
     if (r.verdict === "listed") return `${sym} is already on Coingecko. I keep checking that Coingecko's circulating supply matches the chain and alert you if it drifts.`;
     const head = `${verdictText(r.verdict)}: ${r.score}/100.`;
     if (r.verdict === "ready") return `${head} Every blocker is cleared. Open the listing pack, check each field and submit it on Coingecko yourself. Coingecko keeps part of its criteria private, so a pass here is not a promise of a listing.`;
-    const blockers = failing.map((c) => c.label.toLowerCase());
+    const blockers = failing.map((c) => c.label);
     return `${head} ${blockers.length ? `Still failing: ${blockers.join(", ")}.` : `Nothing fails, but ${warning.length} check(s) are weak.`} Ask "what should I fix first?" and I'll put them in order.`;
   }
 
