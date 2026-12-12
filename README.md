@@ -19,7 +19,7 @@ Paste a Solana token's mint address. Tally:
 
 Tally never submits anything to Coingecko. It drafts; the founder decides.
 
-Live app: https://tally-agent-iota.vercel.app · Demo video: _add link_
+Live app: https://tally-agent-iota.vercel.app · Demo video: https://x.com/heistruthX/status/2131615026192454131
 
 ## How Coingecko API is used
 
