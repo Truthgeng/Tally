@@ -43,8 +43,7 @@ async function tokenAccountsOf(owner: string, mint: string): Promise<string[]> {
 }
 
 async function signaturesFor(addresses: string[], limit: number) {
-  const lists: any[][] = [];
-  for (const a of addresses) lists.push(await rpc<any[]>("getSignaturesForAddress", [a, { limit }]));
+  const lists = await Promise.all(addresses.map((a) => rpc<any[]>("getSignaturesForAddress", [a, { limit }])));
   const seen = new Map<string, any>();
   for (const l of lists) for (const s of l ?? []) if (!seen.has(s.signature)) seen.set(s.signature, s);
   return [...seen.values()].sort((a, b) => (b.blockTime ?? 0) - (a.blockTime ?? 0));
@@ -133,8 +132,8 @@ export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
         const tas = await tokenAccountsOf(address, ctx.mint);
         const sigs = (await signaturesFor([...tas, address], 30)).slice(0, 40);
         const rows: string[] = [];
-        for (let i = 0; i < sigs.length && rows.length < 8; i += 2) {
-          const txs = await Promise.all(sigs.slice(i, i + 2).map((s) => getTx(s.signature)));
+        for (let i = 0; i < sigs.length && rows.length < 8; i += 5) {
+          const txs = await Promise.all(sigs.slice(i, i + 5).map((s) => getTx(s.signature)));
           txs.forEach((tx, k) => {
             if (!tx) return;
             const m = tokenMove(tx, address, ctx.mint);
