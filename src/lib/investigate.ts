@@ -82,7 +82,14 @@ export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
   for (const h of ctx.holders) if (!known.has(h.address)) known.set(h.address, `top holder #${h.rank} (${h.pct.toFixed(2)}%)`);
   const tag = (a: string | null) => (a ? `${short(a)}${known.has(a) ? ` [${known.get(a)}]` : ""}` : "unknown");
   let calls = 0;
-  const budget = () => (++calls > 30 ? "Tool budget used up. Record your findings now with what you have." : null);
+  const started = Date.now();
+  const LIMIT_MS = 120_000;
+  const budget = () =>
+    ++calls > 30
+      ? "Tool budget used up. Record your findings now with what you have."
+      : Date.now() - started > LIMIT_MS - 25_000
+        ? "Time is almost up. Do not call more lookup tools: record your findings now with what you have."
+        : null;
   const safe =
     <A,>(fn: (a: A) => Promise<unknown>) =>
     async (a: A) => {
@@ -250,7 +257,11 @@ export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
     coingeckoLabel: h.cgLabel,
   }));
 
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), LIMIT_MS);
+  try {
   await aiAsk({
+    abortSignal: abort.signal,
     instructions: [
       `You are Tally's investigator. You work out who really holds a Solana token (${ctx.symbol}) so its circulating supply can be reported to Coingecko correctly.`,
       "Coingecko leaves team, treasury, foundation, locked and vesting wallets out of circulating supply. Pools, exchanges and ordinary holders count as circulating.",
@@ -269,6 +280,12 @@ export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
     tools,
     stopWhen: isStepCount(16),
   });
+  } catch (e) {
+    if (!abort.signal.aborted) throw e;
+    emit({ type: "warn", text: `Investigation hit its 2-minute limit; keeping the ${findings.length} finding(s) it made` });
+  } finally {
+    clearTimeout(timer);
+  }
   return findings;
 }
 
