@@ -1,4 +1,5 @@
 import { generateText } from "ai";
+import { plainAnswer } from "@/lib/answers";
 import { loadToken } from "@/lib/store";
 
 // "Ask Tally": answers the founder's questions about their token, using only
@@ -43,7 +44,8 @@ export async function POST(req: Request) {
       maxRetries: 1,
     });
     return Response.json({ answer: text.replace(/—/g, ",").trim() });
-  } catch (e) {
-    return Response.json({ error: `I couldn't answer that right now (${(e as Error).message}).` }, { status: 502 });
+  } catch {
+    // AI unavailable: answer from the report itself.
+    return Response.json({ answer: plainAnswer(rec, q), source: "report" });
   }
 }
