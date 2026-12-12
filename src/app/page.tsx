@@ -47,7 +47,7 @@ export default function Home() {
         <div className="mt-10 grid gap-3 md:grid-cols-2">
           {[
             ["Tells you if you're ready", "Coingecko wants active trading on an exchange it tracks, real liquidity, a website and socials, and no live mint authority. Tally checks each one and tells you what to fix first."],
-            ["Sorts out your supply", "It labels your biggest wallets: pools, vesting locks, burns, your own wallet. Then it works out circulating supply the way Coingecko counts it, asking you about anything it can't be sure of."],
+            ["Sorts out your supply", "It labels your biggest wallets: pools, vesting locks, burns, your own wallet. Wallets it can't place, it investigates on-chain, following who funded them and where their tokens came from. Then it works out circulating supply the way Coingecko counts it."],
             ["Gives you the endpoint", "Coingecko's form asks for a link that returns your circulating supply as a plain number. Tally hosts it, read live from Solana, so you don't pay a developer to build one."],
             ["Keeps watching", "About every 15 minutes it re-reads your supply and warns you on Telegram before unlocks. When tokens unlock or get burned, the endpoint updates by itself, and if Coingecko's number drifts it drafts the correction for you."],
           ].map(([h, p]) => (

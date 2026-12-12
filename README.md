@@ -6,15 +6,16 @@ Paste a Solana token's mint address. Tally:
 
 1. **Checks listing readiness** against what Coingecko says it looks for (active trading on a tracked exchange, liquidity, team presence, maturity) plus on-chain safety (mint and freeze authority).
 2. **Labels the top holders** from Solana account data: DEX pools, bonding curves, vesting/lock contracts (Streamflow, Jupiter Lock), burn address, multisigs, the creator wallet, and large wallets the founder must confirm.
-3. **Calculates circulating supply the Coingecko way**: total = mint supply minus burned; circulating = total minus locked, vested, treasury and foundation wallets. Every step is shown.
-4. **Hosts the supply endpoints** Coingecko's listing form asks for (`/api/supply/<mint>/circulating` and `/total`), returning plain numbers read live from Solana.
-5. **Proves ownership**: the founder signs a message with the wallet that launched the token (Phantom). No transaction, no cost. Only the verified wallet can mark team/treasury wallets, each change signed.
-6. **Writes the listing pack**: form answers plus an AI-drafted, third-person project description grounded only in the data it gathered.
-7. **Keeps watching**: about every 15 minutes it re-reads supply from Solana, logs unlocks and burns, compares with Coingecko's own circulating supply for listed tokens and drafts a supply update request when it drifts more than 2%.
-8. **Unlock calendar**: reads the token's Streamflow vesting streams on Solana (official `@streamflow/stream` SDK), shows what unlocks next and warns 48 hours before each unlock.
-9. **Listed-the-moment alert**: for unlisted tokens, every check asks Coingecko's token endpoint for a `coingecko_coin_id`. The first time one appears, the founder hears about it and the watch switches to supply comparison.
-10. **Telegram alerts**: the verified owner signs one message, opens a one-time link to the bot and taps Start. Supply moves, near unlocks, the listing and supply drift arrive in that chat. `/status` and `/stop` work in the bot.
-8. **Scouts** Solana tokens that trade with real liquidity but still have no Coingecko listing.
+3. **Investigates the wallets it can't label** (the agent loop, see below): an AI model with on-chain tools decides which wallets to look into, follows the money, and records a finding with evidence for each one.
+4. **Calculates circulating supply the Coingecko way**: total = mint supply minus burned; circulating = total minus locked, vested, treasury and foundation wallets. Every step is shown.
+5. **Hosts the supply endpoints** Coingecko's listing form asks for (`/api/supply/<mint>/circulating` and `/total`), returning plain numbers read live from Solana.
+6. **Proves ownership**: the founder signs a message with the wallet that launched the token (Phantom). No transaction, no cost. Only the verified wallet can mark team/treasury wallets, each change signed.
+7. **Writes the listing pack**: form answers plus an AI-drafted, third-person project description grounded only in the data it gathered.
+8. **Keeps watching**: about every 15 minutes it re-reads supply from Solana, logs unlocks and burns, compares with Coingecko's own circulating supply for listed tokens and drafts a supply update request when it drifts more than 2%.
+9. **Unlock calendar**: reads the token's Streamflow vesting streams on Solana (official `@streamflow/stream` SDK), shows what unlocks next and warns 48 hours before each unlock.
+10. **Listed-the-moment alert**: for unlisted tokens, every check asks Coingecko's token endpoint for a `coingecko_coin_id`. The first time one appears, the founder hears about it and the watch switches to supply comparison.
+11. **Telegram alerts**: the verified owner signs one message, opens a one-time link to the bot and taps Start. Supply moves, near unlocks, the listing and supply drift arrive in that chat. `/status` and `/stop` work in the bot.
+9. **Scouts** Solana tokens that trade with real liquidity but still have no Coingecko listing.
 
 Tally never submits anything to Coingecko. It drafts; the founder decides.
 
@@ -43,9 +44,29 @@ Every report lists each Coingecko call it made and when, so every number can be 
 - **Live supply endpoints**: `getTokenAccountsByOwner` balances of lock, burn and excluded wallets on every request.
 - **Wallet signatures**: Phantom `signMessage`, verified server-side with ed25519 (tweetnacl), for ownership proof and every founder change.
 
-## AI
+## The agent loop
 
-The founder memo and the project description are written by Claude Haiku 5.5 through Vercel AI Gateway. The model only receives the facts the agent gathered and is told not to invent numbers, partners or features; where the data doesn't say what the project does, it leaves placeholders for the founder.
+Most of Tally's checks are deterministic code, on purpose: scores and supply maths should be numbers anyone can verify. The judgement call, *who really holds this supply*, is handed to an AI agent.
+
+After the rules label what they can, every wallet still marked uncertain (plus any unlabelled holder of 2% or more) goes to the investigator (`src/lib/investigate.ts`). It runs a tool-calling loop (Vercel AI SDK `generateText` with tools, up to 16 steps, 30 tool calls and 2 minutes) with five tools:
+
+| Tool | What it reads |
+| --- | --- |
+| `inspect_account` | Owner program, wallet or program account, SOL, how much of the token it holds |
+| `token_history` | The wallet's and its token accounts' recent transfers of this token: amounts, counterparties, which DEX or lock program was involved |
+| `funding_source` | Who sent the wallet its first SOL, and who created its token account and sent the first tokens |
+| `other_holdings` | How many other tokens it holds (traders hold many, team wallets few) |
+| `record_finding` | Its conclusion: verdict, confidence, a plain reason and the evidence |
+
+The model picks the wallets, the tools and the order, and decides when it has enough evidence. Rules it must follow: every claim comes from a tool result; a failed lookup is missing data, not evidence; "team" or "treasury" needs a positive link (funded by or given tokens by the deployer, the launch wallet or another top holder, or several top holders sharing one funder).
+
+Findings are applied carefully. Proven facts (pool, lock, exchange, ordinary holder with high confidence) change the label. A team or treasury call stays a question for the founder, now shown with the agent's reasoning. Every tool call streams into the chat as it happens.
+
+Example from a live run on Pino (`6d9fD5…pump`): the agent found four top holders all first funded by the same wallet, flagged the three that never traded as likely team (about 6.9% of supply), and called the fourth an ordinary holder because it buys through PumpSwap and Meteora.
+
+## AI models
+
+All AI calls go through Vercel AI Gateway (`src/lib/ai.ts`), which tries Claude Haiku 5.5 first and falls back to models covered by the gateway's free monthly credit. The memo and the project description get only the facts the agent gathered and are told not to invent numbers, partners or features. If no model is available, Ask Tally still answers the common questions straight from the report (`src/lib/answers.ts`).
 
 ## Run it
 
@@ -54,6 +75,8 @@ npm install
 cp .env.example .env.local   # fill COINGECKO_API_KEY, BLOB_READ_WRITE_TOKEN, AI_GATEWAY_API_KEY
 npm run dev
 ```
+
+Use a dedicated Solana RPC for `SOLANA_RPC_URL` (a free Helius key works). The public mainnet RPC rate-limits the investigator's lookups.
 
 On Vercel: connect a Blob store (adds `BLOB_READ_WRITE_TOKEN`), add `COINGECKO_API_KEY` and `TELEGRAM_BOT_TOKEN` (from @BotFather). AI Gateway authenticates automatically on Vercel. The bot's webhook is set the first time an owner links Telegram.
 
