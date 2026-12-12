@@ -1,7 +1,7 @@
 // Tally's listing agent. Given a Solana mint it gathers chain + Coingecko data,
 // labels the top holders, works out circulating supply the way Coingecko
 // defines it, scores listing readiness and writes the founder's memo.
-import { generateText } from "ai";
+import { ask as aiAsk } from "./ai";
 import { coingecko, CoingeckoError, gtPoolUrl, gtTokenUrl, type Source } from "./coingecko";
 import {
   balanceOf,
@@ -547,8 +547,7 @@ async function writeMemo(r: Report): Promise<{ memo: string; description: string
     twitter: r.info.twitter,
     categories: r.info.categories,
   };
-  const { text } = await generateText({
-    model: "anthropic/claude-haiku-5.5",
+  const text = await aiAsk({
     instructions: [
       "You are Tally, an agent that prepares Solana tokens for a Coingecko listing.",
       "Use ONLY the facts in the JSON. Never invent numbers, partners, team members or features.",
@@ -559,7 +558,6 @@ async function writeMemo(r: Report): Promise<{ memo: string; description: string
       "If the facts don't say what the project does, write what is known and add placeholders like [Founder: describe what the product does] instead of guessing.",
     ].join("\n"),
     prompt: JSON.stringify(facts),
-    maxRetries: 1,
   });
   const json = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
   const parsed = JSON.parse(json);

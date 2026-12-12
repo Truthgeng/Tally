@@ -1,4 +1,4 @@
-import { generateText } from "ai";
+import { ask as aiAsk } from "@/lib/ai";
 import { plainAnswer } from "@/lib/answers";
 import { loadToken } from "@/lib/store";
 
@@ -24,8 +24,7 @@ export async function POST(req: Request) {
     dataSources: sources.map((s) => s.label),
   };
   try {
-    const { text } = await generateText({
-      model: "anthropic/claude-haiku-5.5",
+    const text = await aiAsk({
       instructions: [
         "You are Tally, an agent that prepares Solana tokens for a Coingecko listing. You are talking to the token's founder.",
         "Answer using ONLY the facts JSON. Never invent numbers, rules or features. If the facts don't cover it, say so plainly.",
@@ -41,9 +40,8 @@ export async function POST(req: Request) {
         ]),
         { role: "user", content: q },
       ],
-      maxRetries: 1,
     });
-    return Response.json({ answer: text.replace(/—/g, ",").trim() });
+    return Response.json({ answer: text });
   } catch (e) {
     // AI unavailable: answer from the report itself.
     console.error("ask: AI gateway failed:", (e as Error).message);
