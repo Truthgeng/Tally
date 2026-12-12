@@ -80,7 +80,8 @@ export function makeKit(ctx: Ctx, emit: Emit, opts: { anyAddress: boolean; limit
   if (ctx.launch) known.set(ctx.launch, "paid for the token's launch");
   for (const p of ctx.pools) known.set(p.address, `${p.dex} pool`);
   for (const h of ctx.holders) if (!known.has(h.address)) known.set(h.address, `top holder #${h.rank} (${h.pct.toFixed(2)}%)`);
-  const tag = (a: string | null) => (a ? `${short(a)}${known.has(a) ? ` [${known.get(a)}]` : ""}` : "unknown");
+  // Full addresses in tool results, so the agent can follow a wallet it just found.
+  const tag = (a: string | null) => (a ? `${a}${known.has(a) ? ` [${known.get(a)}]` : ""}` : "unknown");
   let calls = 0;
   const started = Date.now();
   const LIMIT_MS = opts.limitMs;
@@ -386,7 +387,7 @@ export async function chatAgent(
         "For questions about the report (score, fixes, supply, readiness), answer from the facts JSON. Coingecko keeps its full criteria private; never promise a listing.",
         "When the founder asks you to investigate, check, trace or explain a wallet, or a question needs on-chain evidence, use the tools. Pick the tools that answer it, stop when the evidence is clear, then call record_finding for each wallet you reached a conclusion on.",
         "Every claim about a wallet must come from a tool result or the facts. A failed lookup is missing data, not evidence. Say team or treasury only with a positive link (funded by or given tokens by the developer, launch wallet or another top holder, or several top holders sharing one funder).",
-        "If you conclude a wallet is team or treasury and it holds the token, say the founder can leave it out of circulating supply with the button below your answer.",
+        "Always call record_finding for every wallet you reach a conclusion on; the founder sees those as cards. If a recorded wallet is team or treasury, say they can leave it out of circulating supply with the button on its card. To follow a wallet, pass its full address to the tools.",
         "Final answer: under 120 words, plain and direct, no markdown headings, no em dashes. Short lists are fine. Use short addresses like ABCD…WXYZ.",
       ].join("\n"),
       messages: [
