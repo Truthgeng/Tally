@@ -27,9 +27,10 @@ const NEXT: { when: string; h: string; p: string }[] = [
   },
   {
     when: "Later",
-    h: "Signed supply history on Solana",
-    p: "Write each day's supply snapshot on-chain, signed by the founder, so anyone can check the numbers were never edited.",
+    h: "Proofs for every check",
+    p: "Supply proofs on Solana are live when the founder signs one. Next, an optional automatic proof after every supply change.",
   },
+
   {
     when: "Later",
     h: "For launchpads",
@@ -47,7 +48,7 @@ export function Roadmap() {
     <section id="next" className="mx-auto max-w-[1120px] px-5 py-20">
       <div className="mx-auto max-w-[640px] text-center">
         <h2 className="text-[clamp(2rem,4.5vw,2.75rem)] font-extrabold tracking-[-0.04em]">What comes next</h2>
-        <p className="mt-3 text-mute">Telegram alerts, the unlock calendar and the listed-the-moment alert already shipped. These are next, in the order we&apos;d build them.</p>
+        <p className="mt-3 text-mute">Telegram alerts, the unlock calendar, the listed-the-moment alert and supply proofs on Solana already shipped. These are next, in the order we&apos;d build them.</p>
       </div>
       <div className="mt-10 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {NEXT.map((x) => (

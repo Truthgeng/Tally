@@ -221,6 +221,39 @@ export function TokenView({ mint, autoRun }: { mint: string; autoRun: boolean })
     }
   };
 
+  const recordProof = async () => {
+    say("me", "Record proof on Solana");
+    const id = say("tally", "Taking a fresh supply snapshot", true);
+    const patch = (p: Partial<Chat>) => setChat((c) => c.map((m) => (m.id === id ? { ...m, ...p } : m)));
+    try {
+      const p = phantom();
+      if (!p) throw new Error("Phantom isn't installed in this browser.");
+      const { publicKey } = await p.connect();
+      const wallet = publicKey.toString();
+      const res = await fetch("/api/proof/prepare", { method: "POST", body: JSON.stringify({ mint, wallet }) });
+      const prep = await res.json();
+      if (!res.ok) throw new Error(prep.error);
+      patch({ text: "Approve the transaction in Phantom. It only writes a note on Solana and costs about 0.000005 SOL." });
+      const { Transaction, TransactionInstruction, PublicKey } = await import("@solana/web3.js");
+      const { Buffer } = await import("buffer");
+      const tx = new Transaction({ feePayer: new PublicKey(wallet), blockhash: prep.blockhash, lastValidBlockHeight: prep.lastValidBlockHeight });
+      tx.add(new TransactionInstruction({ programId: new PublicKey(prep.memoProgram), keys: [{ pubkey: new PublicKey(wallet), isSigner: true, isWritable: false }], data: Buffer.from(prep.memo, "utf8") }));
+      const { signature } = await p.signAndSendTransaction(tx);
+      patch({ text: "Sent. Checking it on Solana mainnet" });
+      const c2 = await fetch("/api/proof/confirm", { method: "POST", body: JSON.stringify({ mint, signature }) });
+      const j = await c2.json();
+      if (!c2.ok) throw new Error(j.error);
+      patch({
+        pending: false,
+        text: `Recorded on Solana. Circulating supply ${n(prep.circulating)} is now fixed on-chain with fingerprint ${prep.hash.slice(0, 12)}…, signed by your wallet. Anyone can check it.`,
+        link: { url: `https://solscan.io/tx/${signature}`, label: "View on Solscan" },
+      });
+      await load();
+    } catch (e) {
+      patch({ pending: false, text: `That didn't work: ${(e as Error).message}` });
+    }
+  };
+
   const leaveOut = (f: Finding) =>
     answerWallet({ address: f.address, pct: rec?.report.holders.find((h) => h.address === f.address)?.pct ?? 0 } as Holder, true);
 
@@ -308,6 +341,10 @@ export function TokenView({ mint, autoRun }: { mint: string; autoRun: boolean })
                 {!rec.verification && <p className="mt-2 text-xs text-mute">Verify ownership first to change supply.</p>}
               </Tally>
             ))}
+
+            <Tally delay={6}>
+              <ProofCard rec={rec} onRecord={recordProof} />
+            </Tally>
 
             <Tally delay={6}>
               <Endpoints rec={rec} />
@@ -713,6 +750,42 @@ function Pack({ rec }: { rec: TokenRecord }) {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function ProofCard({ rec, onRecord }: { rec: TokenRecord; onRecord: () => void }) {
+  const p = rec.proofs?.[0];
+  return (
+    <div>
+      <p>
+        {p
+          ? "Your supply is on record on Solana. The transaction carries a fingerprint of the exact numbers below, signed by your wallet, so nobody can quietly change them later."
+          : "Put your supply on record on Solana. You sign one small transaction that writes a fingerprint of your supply numbers on mainnet, so anyone can check them and nobody can quietly change them later."}
+      </p>
+      {p && (
+        <div className="mt-4 rounded-2xl bg-card-2 p-4 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <b className="text-gecko">Proof on Solana</b>
+            <span className="text-xs text-mute">{new Date(p.at).toLocaleString()}</span>
+          </div>
+          <div className="mt-2 grid gap-1 font-mono text-xs text-mute">
+            <span>circulating {n(p.circulating)} · total {n(p.total)}</span>
+            <span className="break-all">sha256 {p.hash}</span>
+            <span>tx {p.signature.slice(0, 10)}…{p.signature.slice(-6)}{p.slot ? ` · slot ${n(p.slot)}` : ""}</span>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <a className="btn btn-green" href={`https://solscan.io/tx/${p.signature}`} target="_blank" rel="noreferrer">View on Solscan ↗</a>
+            <a className="btn btn-line" href={`/api/proof/${rec.mint}`} target="_blank" rel="noreferrer">Check the record</a>
+          </div>
+        </div>
+      )}
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <button className={p ? "btn btn-line" : "btn btn-light"} disabled={!rec.verification} onClick={onRecord}>
+          {p ? "Record a new proof" : "Record proof on Solana"}
+        </button>
+        {!rec.verification && <span className="text-xs text-mute">Verify ownership first.</span>}
+      </div>
     </div>
   );
 }

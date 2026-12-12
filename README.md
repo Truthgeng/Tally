@@ -43,6 +43,7 @@ Every report lists each Coingecko call it made and when, so every number can be 
 - **Launch wallet**: walks back to the mint's first transaction and reads its fee payer.
 - **Live supply endpoints**: `getTokenAccountsByOwner` balances of lock, burn and excluded wallets on every request.
 - **Wallet signatures**: Phantom `signMessage`, verified server-side with ed25519 (tweetnacl), for ownership proof and every founder change.
+- **Supply proof on Solana mainnet**: the verified owner signs a transaction (Phantom `signAndSendTransaction`) with an SPL Memo instruction carrying the SHA-256 of Tally's canonical supply snapshot (circulating, total, burned, locked, excluded wallets, owner). The server reads the transaction back from mainnet and accepts it only if it succeeded, the verified wallet paid for and signed it, and the memo matches. `/api/proof/<mint>` publishes every snapshot with its hash and Solscan link, so anyone can recompute `sha256(snapshot)` and compare it with the memo on-chain. The supply endpoint's JSON (`?format=json`) includes the latest proof.
 
 ## The agent loop
 
@@ -99,7 +100,6 @@ Planned, not built yet:
 **Later**
 - **Every chain Coingecko tracks**: Base, BNB Chain, Ethereum and more through the same on-chain endpoints.
 - **Team wallets found by money trail**: follow who funded each big wallet from the deployer to flag hidden team wallets.
-- **Signed supply history on Solana**: a daily supply snapshot written on-chain and signed by the founder.
 - **For launchpads**: Bags, pump.fun and others could offer Tally to every creator whose token graduates.
 - **Ready-for-listing badge**: an embeddable badge with live readiness and owner-verified circulating supply.
 

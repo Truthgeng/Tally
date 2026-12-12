@@ -127,6 +127,8 @@ export type TokenRecord = {
   };
   excluded: { address: string; reason: string; at: string }[];
   telegram?: { chatId: number; username: string | null; linkedAt: string } | null;
+  proofs?: import("./proof").Proof[];
+  pendingProof?: { snapshot: string; hash: string; memo: string; circulating: number; total: number; at: string } | null;
   chatFindings?: { address: string; verdict: string; confidence: string; reason: string; evidence: string[]; at: string }[];
   watch: {
     enabled: boolean;
