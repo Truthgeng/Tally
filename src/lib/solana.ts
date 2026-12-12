@@ -5,7 +5,7 @@ import bs58 from "bs58";
 const RPC = () => process.env.SOLANA_RPC_URL || "https://api.mainnet-beta.solana.com";
 
 let rpcId = 0;
-export async function rpc<T = any>(method: string, params: unknown[], tries = 3): Promise<T> {
+export async function rpc<T = any>(method: string, params: unknown[], tries = 5): Promise<T> {
   let lastErr: unknown;
   for (let i = 0; i < tries; i++) {
     try {
@@ -16,7 +16,8 @@ export async function rpc<T = any>(method: string, params: unknown[], tries = 3)
         cache: "no-store",
       });
       if (res.status === 429) {
-        await sleep(600 * (i + 1));
+        lastErr = new Error("rate limited by the Solana RPC");
+        await sleep(700 * (i + 1));
         continue;
       }
       const j = await res.json();

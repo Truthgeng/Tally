@@ -38,12 +38,13 @@ async function getTx(sig: string) {
 // Tokens sit in token accounts owned by the wallet, so token transfers show up
 // on those accounts' history, not always on the wallet's own.
 async function tokenAccountsOf(owner: string, mint: string): Promise<string[]> {
-  const r = await rpc<any>("getTokenAccountsByOwner", [owner, { mint }, { encoding: "jsonParsed" }]).catch(() => null);
+  const r = await rpc<any>("getTokenAccountsByOwner", [owner, { mint }, { encoding: "jsonParsed" }]);
   return (r?.value ?? []).map((a: any) => a.pubkey as string);
 }
 
 async function signaturesFor(addresses: string[], limit: number) {
-  const lists = await Promise.all(addresses.map((a) => rpc<any[]>("getSignaturesForAddress", [a, { limit }]).catch(() => [] as any[])));
+  const lists: any[][] = [];
+  for (const a of addresses) lists.push(await rpc<any[]>("getSignaturesForAddress", [a, { limit }]));
   const seen = new Map<string, any>();
   for (const l of lists) for (const s of l ?? []) if (!seen.has(s.signature)) seen.set(s.signature, s);
   return [...seen.values()].sort((a, b) => (b.blockTime ?? 0) - (a.blockTime ?? 0));
@@ -82,18 +83,27 @@ export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
   const tag = (a: string | null) => (a ? `${short(a)}${known.has(a) ? ` [${known.get(a)}]` : ""}` : "unknown");
   let calls = 0;
   const budget = () => (++calls > 30 ? "Tool budget used up. Record your findings now with what you have." : null);
+  const safe =
+    <A,>(fn: (a: A) => Promise<unknown>) =>
+    async (a: A) => {
+      try {
+        return await fn(a);
+      } catch (e) {
+        return { error: `LOOKUP FAILED (${(e as Error).message.slice(0, 80)}). This is missing data, not evidence. Retry once or treat the wallet as unclear.` };
+      }
+    };
 
   const tools = {
     inspect_account: tool({
       description: "What kind of account this is: a normal wallet or a program-controlled account, which program owns it, its SOL balance and how much of this token it holds.",
       inputSchema: jsonSchema<{ address: string }>({ type: "object", properties: { address: { type: "string" } }, required: ["address"] }),
-      execute: async ({ address }) => {
+      execute: safe(async ({ address }) => {
         const stop = budget();
         if (stop) return stop;
         emit({ type: "tool", text: `Inspecting account ${short(address)}` });
-        const info = await rpc<any>("getAccountInfo", [address, { encoding: "jsonParsed" }]).catch(() => null);
+        const info = await rpc<any>("getAccountInfo", [address, { encoding: "jsonParsed" }]);
         const v = info?.value;
-        const toks = await rpc<any>("getTokenAccountsByOwner", [address, { mint: ctx.mint }, { encoding: "jsonParsed" }]).catch(() => null);
+        const toks = await rpc<any>("getTokenAccountsByOwner", [address, { mint: ctx.mint }, { encoding: "jsonParsed" }]);
         const held = (toks?.value ?? []).reduce((s: number, a: any) => s + Number(a.account.data.parsed.info.tokenAmount.uiAmount ?? 0), 0);
         return {
           address,
@@ -103,21 +113,21 @@ export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
           holdsThisToken: held,
           knownAs: known.get(address) ?? null,
         };
-      },
+      }),
     }),
 
     token_history: tool({
       description: `Recent transactions of this wallet that moved ${ctx.symbol}: when, how much in or out, from or to whom, and which known programs (DEX pools, locks) were involved. Shows whether it bought, received a transfer, sold or never moved.`,
       inputSchema: jsonSchema<{ address: string }>({ type: "object", properties: { address: { type: "string" } }, required: ["address"] }),
-      execute: async ({ address }) => {
+      execute: safe(async ({ address }) => {
         const stop = budget();
         if (stop) return stop;
         emit({ type: "tool", text: `Reading ${short(address)}'s ${ctx.symbol} history` });
         const tas = await tokenAccountsOf(address, ctx.mint);
         const sigs = (await signaturesFor([...tas, address], 30)).slice(0, 40);
         const rows: string[] = [];
-        for (let i = 0; i < sigs.length && rows.length < 8; i += 4) {
-          const txs = await Promise.all(sigs.slice(i, i + 4).map((s) => getTx(s.signature)));
+        for (let i = 0; i < sigs.length && rows.length < 8; i += 2) {
+          const txs = await Promise.all(sigs.slice(i, i + 2).map((s) => getTx(s.signature)));
           txs.forEach((tx, k) => {
             if (!tx) return;
             const m = tokenMove(tx, address, ctx.mint);
@@ -135,21 +145,21 @@ export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
           moreHistoryExists: sigs.length === 40,
           tokenMoves: rows.length ? rows : [`No ${ctx.symbol} movements in its last ${sigs.length} transactions`],
         };
-      },
+      }),
     }),
 
     funding_source: tool({
       description:
         "Where this wallet came from: who sent it its first SOL, and who created its token account for this token and sent it the first tokens. Wallets funded by, or given tokens straight from, the deployer or another top holder near launch are often team wallets.",
       inputSchema: jsonSchema<{ address: string }>({ type: "object", properties: { address: { type: "string" } }, required: ["address"] }),
-      execute: async ({ address }) => {
+      execute: safe(async ({ address }) => {
         const stop = budget();
         if (stop) return stop;
         emit({ type: "tool", text: `Tracing where ${short(address)} and its tokens came from` });
         const out: Record<string, unknown> = { address, tokenLaunchWallets: { developer: ctx.developer ? short(ctx.developer) : null, launchPayer: ctx.launch ? short(ctx.launch) : null } };
 
         // First SOL into the wallet.
-        const wsigs = (await rpc<any[]>("getSignaturesForAddress", [address, { limit: 1000 }]).catch(() => [])) ?? [];
+        const wsigs = (await rpc<any[]>("getSignaturesForAddress", [address, { limit: 1000 }])) ?? [];
         if (wsigs.length) {
           const first = wsigs[wsigs.length - 1];
           const tx = await getTx(first.signature);
@@ -173,7 +183,7 @@ export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
         // First tokens into its token account.
         const tas = await tokenAccountsOf(address, ctx.mint);
         if (tas[0]) {
-          const tsigs = (await rpc<any[]>("getSignaturesForAddress", [tas[0], { limit: 1000 }]).catch(() => [])) ?? [];
+          const tsigs = (await rpc<any[]>("getSignaturesForAddress", [tas[0], { limit: 1000 }])) ?? [];
           const firstT = tsigs[tsigs.length - 1];
           const tx = firstT ? await getTx(firstT.signature) : null;
           if (tx) {
@@ -189,23 +199,23 @@ export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
           }
         }
         return out;
-      },
+      }),
     }),
 
     other_holdings: tool({
       description: "How many other tokens this wallet holds and its SOL balance. Exchange and trading wallets hold many tokens; a dedicated team or treasury wallet usually holds few.",
       inputSchema: jsonSchema<{ address: string }>({ type: "object", properties: { address: { type: "string" } }, required: ["address"] }),
-      execute: async ({ address }) => {
+      execute: safe(async ({ address }) => {
         const stop = budget();
         if (stop) return stop;
         emit({ type: "tool", text: `Checking what else ${short(address)} holds` });
         const [toks, sol] = await Promise.all([
-          rpc<any>("getTokenAccountsByOwner", [address, { programId: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" }, { encoding: "jsonParsed" }]).catch(() => null),
-          rpc<any>("getBalance", [address]).catch(() => null),
+          rpc<any>("getTokenAccountsByOwner", [address, { programId: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" }, { encoding: "jsonParsed" }]),
+          rpc<any>("getBalance", [address]),
         ]);
         const nonzero = (toks?.value ?? []).filter((a: any) => Number(a.account.data.parsed.info.tokenAmount.uiAmount) > 0);
         return { address, tokenAccountsWithBalance: nonzero.length, sol: sol ? sol.value / 1e9 : null };
-      },
+      }),
     }),
 
     record_finding: tool({
@@ -246,7 +256,7 @@ export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
       "Coingecko leaves team, treasury, foundation, locked and vesting wallets out of circulating supply. Pools, exchanges and ordinary holders count as circulating.",
       "Investigate every holder where sureAboutIt is false, plus any other holder of 2% or more whose origin you want to check. Skip burn addresses and known pools. At most 6 wallets.",
       "For each wallet, choose the tools that answer the question. Typical signs: funded by the deployer or launch wallet, received tokens straight from the deployer, never sold, holds few other tokens: likely team. Many tokens and many counterparties: exchange or trader. Bought through a DEX pool and trades: ordinary holder.",
-      "Stop investigating a wallet as soon as the evidence is clear, and call record_finding for it. Never invent facts; base every claim on tool results. No em dashes.",
+      "Stop investigating a wallet as soon as the evidence is clear, and call record_finding for it. Never invent facts; base every claim on tool results, and never contradict a tool result. Missing or failed data is not evidence: say team or treasury only with a positive link (funded by, or tokens sent from, the developer, launch wallet or another top holder; or several top holders sharing one funder). Use medium or high confidence only with such a link. No em dashes.",
       "When you are done with all wallets, reply with one short sentence summarising what you found.",
     ].join("\n"),
     prompt: JSON.stringify({
