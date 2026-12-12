@@ -44,8 +44,9 @@ export async function POST(req: Request) {
       maxRetries: 1,
     });
     return Response.json({ answer: text.replace(/—/g, ",").trim() });
-  } catch {
+  } catch (e) {
     // AI unavailable: answer from the report itself.
-    return Response.json({ answer: plainAnswer(rec, q), source: "report" });
+    console.error("ask: AI gateway failed:", (e as Error).message);
+    return Response.json({ answer: plainAnswer(rec, q), source: "report", aiError: (e as Error).message.slice(0, 200) });
   }
 }
