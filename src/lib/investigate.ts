@@ -35,6 +35,20 @@ async function getTx(sig: string) {
   return rpc<any>("getTransaction", [sig, { encoding: "jsonParsed", maxSupportedTransactionVersion: 0 }]).catch(() => null);
 }
 
+// Tokens sit in token accounts owned by the wallet, so token transfers show up
+// on those accounts' history, not always on the wallet's own.
+async function tokenAccountsOf(owner: string, mint: string): Promise<string[]> {
+  const r = await rpc<any>("getTokenAccountsByOwner", [owner, { mint }, { encoding: "jsonParsed" }]).catch(() => null);
+  return (r?.value ?? []).map((a: any) => a.pubkey as string);
+}
+
+async function signaturesFor(addresses: string[], limit: number) {
+  const lists = await Promise.all(addresses.map((a) => rpc<any[]>("getSignaturesForAddress", [a, { limit }]).catch(() => [] as any[])));
+  const seen = new Map<string, any>();
+  for (const l of lists) for (const s of l ?? []) if (!seen.has(s.signature)) seen.set(s.signature, s);
+  return [...seen.values()].sort((a, b) => (b.blockTime ?? 0) - (a.blockTime ?? 0));
+}
+
 function programsIn(tx: any): string[] {
   const ids = new Set<string>();
   for (const ix of tx?.transaction?.message?.instructions ?? []) ids.add(ix.programId);
@@ -84,7 +98,7 @@ export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
         return {
           address,
           isNormalWallet: isOnCurve(address),
-          ownerProgram: v?.owner ? (KNOWN_PROGRAMS[v.owner]?.name ?? v.owner) : "none (empty account)",
+          ownerProgram: v?.owner ? (KNOWN_PROGRAMS[v.owner]?.name ?? (v.owner === "11111111111111111111111111111111" ? "System program (normal wallet)" : v.owner)) : "none: the wallet has no SOL, but it can still own token accounts",
           sol: v ? v.lamports / 1e9 : 0,
           holdsThisToken: held,
           knownAs: known.get(address) ?? null,
@@ -99,7 +113,8 @@ export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
         const stop = budget();
         if (stop) return stop;
         emit({ type: "tool", text: `Reading ${short(address)}'s ${ctx.symbol} history` });
-        const sigs = (await rpc<any[]>("getSignaturesForAddress", [address, { limit: 40 }]).catch(() => [])) ?? [];
+        const tas = await tokenAccountsOf(address, ctx.mint);
+        const sigs = (await signaturesFor([...tas, address], 30)).slice(0, 40);
         const rows: string[] = [];
         for (let i = 0; i < sigs.length && rows.length < 8; i += 4) {
           const txs = await Promise.all(sigs.slice(i, i + 4).map((s) => getTx(s.signature)));
@@ -115,7 +130,8 @@ export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
         }
         return {
           address,
-          transactionsScanned: Math.min(sigs.length, 40),
+          tokenAccounts: tas.map(short),
+          transactionsScanned: sigs.length,
           moreHistoryExists: sigs.length === 40,
           tokenMoves: rows.length ? rows : [`No ${ctx.symbol} movements in its last ${sigs.length} transactions`],
         };
@@ -123,40 +139,56 @@ export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
     }),
 
     funding_source: tool({
-      description: "Who sent this wallet its first SOL, and when. Wallets funded by the deployer or by another top holder shortly after launch are often team wallets.",
+      description:
+        "Where this wallet came from: who sent it its first SOL, and who created its token account for this token and sent it the first tokens. Wallets funded by, or given tokens straight from, the deployer or another top holder near launch are often team wallets.",
       inputSchema: jsonSchema<{ address: string }>({ type: "object", properties: { address: { type: "string" } }, required: ["address"] }),
       execute: async ({ address }) => {
         const stop = budget();
         if (stop) return stop;
-        emit({ type: "tool", text: `Tracing who funded ${short(address)}` });
-        const sigs = (await rpc<any[]>("getSignaturesForAddress", [address, { limit: 1000 }]).catch(() => [])) ?? [];
-        if (!sigs.length) return { address, result: "No transactions found" };
-        const first = sigs[sigs.length - 1];
-        const tx = await getTx(first.signature);
-        if (!tx) return { address, result: "Could not read its first transaction" };
-        const keys: string[] = (tx.transaction.message.accountKeys ?? []).map((k: any) => k.pubkey ?? k);
-        const pre: number[] = tx.meta?.preBalances ?? [];
-        const post: number[] = tx.meta?.postBalances ?? [];
-        const me = keys.indexOf(address);
-        let funder: string | null = null;
-        let drop = 0;
-        keys.forEach((k, i) => {
-          const d = (pre[i] ?? 0) - (post[i] ?? 0);
-          if (k !== address && d > drop) {
-            drop = d;
-            funder = k;
+        emit({ type: "tool", text: `Tracing where ${short(address)} and its tokens came from` });
+        const out: Record<string, unknown> = { address, tokenLaunchWallets: { developer: ctx.developer ? short(ctx.developer) : null, launchPayer: ctx.launch ? short(ctx.launch) : null } };
+
+        // First SOL into the wallet.
+        const wsigs = (await rpc<any[]>("getSignaturesForAddress", [address, { limit: 1000 }]).catch(() => [])) ?? [];
+        if (wsigs.length) {
+          const first = wsigs[wsigs.length - 1];
+          const tx = await getTx(first.signature);
+          if (tx) {
+            const keys: string[] = (tx.transaction.message.accountKeys ?? []).map((k: any) => k.pubkey ?? k);
+            const pre: number[] = tx.meta?.preBalances ?? [];
+            const post: number[] = tx.meta?.postBalances ?? [];
+            let funder: string | null = null;
+            let drop = 0;
+            keys.forEach((k, i) => {
+              const d = (pre[i] ?? 0) - (post[i] ?? 0);
+              if (k !== address && d > drop) {
+                drop = d;
+                funder = k;
+              }
+            });
+            out.wallet = { oldestTransaction: when(first.blockTime), historyLongerThanScanned: wsigs.length === 1000, firstSolFrom: tag(funder), feePayer: tag(keys[0]) };
           }
-        });
-        return {
-          address,
-          oldestTransactionSeen: when(first.blockTime),
-          historyIsLongerThanScanned: sigs.length === 1000,
-          feePayer: tag(keys[0]),
-          funder: tag(funder),
-          solReceived: me >= 0 ? ((post[me] ?? 0) - (pre[me] ?? 0)) / 1e9 : null,
-          tokenLaunchWallets: { developer: ctx.developer ? short(ctx.developer) : null, launchPayer: ctx.launch ? short(ctx.launch) : null },
-          link: solscan.tx(first.signature),
-        };
+        } else out.wallet = "The wallet itself has never signed or received SOL. It only holds tokens someone else sent to it.";
+
+        // First tokens into its token account.
+        const tas = await tokenAccountsOf(address, ctx.mint);
+        if (tas[0]) {
+          const tsigs = (await rpc<any[]>("getSignaturesForAddress", [tas[0], { limit: 1000 }]).catch(() => [])) ?? [];
+          const firstT = tsigs[tsigs.length - 1];
+          const tx = firstT ? await getTx(firstT.signature) : null;
+          if (tx) {
+            const keys: string[] = (tx.transaction.message.accountKeys ?? []).map((k: any) => k.pubkey ?? k);
+            const m = tokenMove(tx, address, ctx.mint);
+            out.tokenAccount = {
+              createdAt: when(firstT.blockTime),
+              createdAndPaidFor: tag(keys[0]),
+              firstTokens: m.delta ? `${m.delta.toLocaleString("en-US", { maximumFractionDigits: 0 })} ${ctx.symbol} from ${tag(m.counterparty)}` : "no tokens in its first transaction",
+              via: programsIn(tx),
+              link: solscan.tx(firstT.signature),
+            };
+          }
+        }
+        return out;
       },
     }),
 
