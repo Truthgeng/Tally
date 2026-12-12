@@ -109,4 +109,7 @@ Everything in this repo was written from scratch in December 2026 for Long Tail.
 
 ## Screenshots
 
-_add 2 to 4 screenshots_
+| | |
+| --- | --- |
+| ![Readiness report for PTP](docs/report.jpg) Readiness report: score, verdict and fixes | ![Wallet signature](docs/wallet-sign.jpg) Ownership check: the founder signs a message, no transaction |
+| ![Agent lookups](docs/agent-lookups.jpg) Asked "is this token bundled?", the agent runs its own on-chain lookups | ![Finding card](docs/finding.jpg) Finding with evidence and a button to leave the wallet out of supply |
