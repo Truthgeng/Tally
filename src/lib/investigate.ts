@@ -21,7 +21,7 @@ export type Finding = {
   evidence: string[];
 };
 
-type Ctx = {
+export type Ctx = {
   mint: string;
   decimals: number;
   symbol: string;
@@ -72,7 +72,8 @@ function tokenMove(tx: any, owner: string, mint: string) {
   return { delta, counterparty: others[0]?.o ?? null };
 }
 
-export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
+// The tool kit shared by the run-time investigator and the chat agent.
+export function makeKit(ctx: Ctx, emit: Emit, opts: { anyAddress: boolean; limitMs: number }) {
   const findings: Finding[] = [];
   const known = new Map<string, string>();
   if (ctx.developer) known.set(ctx.developer, "Coingecko developer address");
@@ -82,7 +83,7 @@ export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
   const tag = (a: string | null) => (a ? `${short(a)}${known.has(a) ? ` [${known.get(a)}]` : ""}` : "unknown");
   let calls = 0;
   const started = Date.now();
-  const LIMIT_MS = 120_000;
+  const LIMIT_MS = opts.limitMs;
   const budget = () =>
     ++calls > 30
       ? "Tool budget used up. Record your findings now with what you have."
@@ -224,6 +225,52 @@ export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
       }),
     }),
 
+    funded_wallets: tool({
+      description:
+        "Which wallets this address sent SOL or this token to, from its recent transactions, and which of them are top holders. Use it to map a cluster: who else a suspected funder or team wallet paid.",
+      inputSchema: jsonSchema<{ address: string }>({ type: "object", properties: { address: { type: "string" } }, required: ["address"] }),
+      execute: safe(async ({ address }) => {
+        const stop = budget();
+        if (stop) return stop;
+        emit({ type: "tool", text: `Mapping who ${short(address)} sent SOL or ${ctx.symbol} to` });
+        const tas = await tokenAccountsOf(address, ctx.mint).catch(() => [] as string[]);
+        const sigs = (await signaturesFor([address, ...tas], 50)).slice(0, 50);
+        const sent = new Map<string, { sol: number; tokens: number; first: number | null }>();
+        for (let i = 0; i < sigs.length; i += 5) {
+          const txs = await Promise.all(sigs.slice(i, i + 5).map((x) => getTx(x.signature)));
+          txs.forEach((tx, k) => {
+            if (!tx) return;
+            const keys: string[] = (tx.transaction.message.accountKeys ?? []).map((kk: any) => kk.pubkey ?? kk);
+            const me = keys.indexOf(address);
+            const pre: number[] = tx.meta?.preBalances ?? [];
+            const post: number[] = tx.meta?.postBalances ?? [];
+            const t = sigs[i + k].blockTime ?? null;
+            if (me >= 0 && (pre[me] ?? 0) > (post[me] ?? 0)) {
+              keys.forEach((kk, j) => {
+                const gain = ((post[j] ?? 0) - (pre[j] ?? 0)) / 1e9;
+                if (j !== me && gain > 0.001 && isOnCurve(kk)) {
+                  const e = sent.get(kk) ?? { sol: 0, tokens: 0, first: t };
+                  e.sol += gain;
+                  sent.set(kk, e);
+                }
+              });
+            }
+            const m = tokenMove(tx, address, ctx.mint);
+            if (m.delta < 0 && m.counterparty) {
+              const e = sent.get(m.counterparty) ?? { sol: 0, tokens: 0, first: t };
+              e.tokens += -m.delta;
+              sent.set(m.counterparty, e);
+            }
+          });
+        }
+        const rows = [...sent.entries()]
+          .sort((a, b) => (known.has(b[0]) ? 1 : 0) - (known.has(a[0]) ? 1 : 0) || b[1].tokens - a[1].tokens || b[1].sol - a[1].sol)
+          .slice(0, 15)
+          .map(([a, v]) => `${tag(a)}: ${v.sol ? `${v.sol.toFixed(3)} SOL` : ""}${v.sol && v.tokens ? " + " : ""}${v.tokens ? `${v.tokens.toLocaleString("en-US", { maximumFractionDigits: 0 })} ${ctx.symbol}` : ""} (${when(v.first)})`);
+        return { address, transactionsScanned: sigs.length, sentTo: rows.length ? rows : ["No outgoing SOL or token transfers in the scanned transactions"] };
+      }),
+    }),
+
     record_finding: tool({
       description:
         "Record your conclusion about one wallet. Call once per wallet you investigated. Only say team or treasury when the evidence points there; use unclear when it does not.",
@@ -239,7 +286,7 @@ export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
         required: ["address", "verdict", "confidence", "reason", "evidence"],
       }),
       execute: async (f) => {
-        if (!ctx.holders.some((h) => h.address === f.address)) return "That address is not one of the top holders.";
+        if (!opts.anyAddress && !ctx.holders.some((h) => h.address === f.address)) return "That address is not one of the top holders.";
         findings.push({ ...f, reason: f.reason.replace(/—/g, ","), evidence: f.evidence.slice(0, 5).map((e) => e.replace(/—/g, ",")) });
         emit({ type: "found", text: `${short(f.address)}: ${f.verdict} (${f.confidence} confidence). ${f.reason}` });
         return "Recorded.";
@@ -247,7 +294,11 @@ export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
     }),
   };
 
-  const holderList = ctx.holders.map((h) => ({
+  return { tools, findings, toolCalls: () => calls };
+}
+
+const holderBrief = (ctx: Ctx) =>
+  ctx.holders.map((h) => ({
     rank: h.rank,
     address: h.address,
     pct: Number(h.pct.toFixed(3)),
@@ -256,6 +307,10 @@ export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
     coingeckoLabel: h.cgLabel,
   }));
 
+export async function investigate(ctx: Ctx, emit: Emit): Promise<Finding[]> {
+  const LIMIT_MS = 120_000;
+  const { tools, findings } = makeKit(ctx, emit, { anyAddress: false, limitMs: LIMIT_MS });
+  const holderList = holderBrief(ctx);
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), LIMIT_MS);
   try {
@@ -307,5 +362,49 @@ export function applyFindings(holders: Holder[], findings: Finding[], confirmed:
       Object.assign(h, { cls: "possible_team", clsLabel: f.verdict === "team" ? "Likely team wallet (agent)" : "Likely treasury (agent)", circulating: "ask" });
     }
     h.evidence.push({ text: `Tally's investigation: ${f.reason}` });
+  }
+}
+
+// The chat agent: answers the founder's question, and can investigate any
+// wallet with the same tools when the question needs on-chain evidence.
+export async function chatAgent(
+  ctx: Ctx,
+  facts: unknown,
+  question: string,
+  history: { q: string; a: string }[],
+  emit: Emit,
+): Promise<{ text: string; findings: Finding[] }> {
+  const LIMIT_MS = 90_000;
+  const { tools, findings } = makeKit(ctx, emit, { anyAddress: true, limitMs: LIMIT_MS });
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), LIMIT_MS);
+  try {
+    const text = await aiAsk({
+      abortSignal: abort.signal,
+      instructions: [
+        `You are Tally, an agent that prepares a Solana token (${ctx.symbol}) for a Coingecko listing. You are talking to the token's founder.`,
+        "For questions about the report (score, fixes, supply, readiness), answer from the facts JSON. Coingecko keeps its full criteria private; never promise a listing.",
+        "When the founder asks you to investigate, check, trace or explain a wallet, or a question needs on-chain evidence, use the tools. Pick the tools that answer it, stop when the evidence is clear, then call record_finding for each wallet you reached a conclusion on.",
+        "Every claim about a wallet must come from a tool result or the facts. A failed lookup is missing data, not evidence. Say team or treasury only with a positive link (funded by or given tokens by the developer, launch wallet or another top holder, or several top holders sharing one funder).",
+        "If you conclude a wallet is team or treasury and it holds the token, say the founder can leave it out of circulating supply with the button below your answer.",
+        "Final answer: under 120 words, plain and direct, no markdown headings, no em dashes. Short lists are fine. Use short addresses like ABCD…WXYZ.",
+      ].join("\n"),
+      messages: [
+        { role: "user", content: `Facts:\n${JSON.stringify({ ...(facts as object), topHolders: holderBrief(ctx), developerWallet: ctx.developer, launchPayer: ctx.launch })}` },
+        ...history.slice(-4).flatMap((h) => [
+          { role: "user" as const, content: h.q },
+          { role: "assistant" as const, content: h.a },
+        ]),
+        { role: "user", content: question },
+      ],
+      tools,
+      stopWhen: isStepCount(12),
+    });
+    return { text, findings };
+  } catch (e) {
+    if (!abort.signal.aborted) throw e;
+    return { text: findings.length ? "I ran out of time, but here's what I established:" : "I ran out of time before reaching a conclusion. Try asking about one wallet at a time.", findings };
+  } finally {
+    clearTimeout(timer);
   }
 }

@@ -1,9 +1,13 @@
-import { ask as aiAsk } from "@/lib/ai";
 import { plainAnswer } from "@/lib/answers";
-import { loadToken } from "@/lib/store";
+import { applyFindings, chatAgent, type Finding } from "@/lib/investigate";
+import { loadToken, saveToken } from "@/lib/store";
 
-// "Ask Tally": answers the founder's questions about their token, using only
-// the facts in the agent's latest report for that token.
+export const maxDuration = 120;
+
+// "Ask Tally": the chat agent. It answers from the latest report and, when a
+// question needs on-chain evidence, investigates wallets with the same tools
+// the run-time investigator uses. Streams newline-delimited JSON:
+//   {type:"tool", text} while it works, then {type:"answer", text, findings}.
 export async function POST(req: Request) {
   const { mint, question, history } = (await req.json().catch(() => ({}))) as {
     mint?: string;
@@ -14,37 +18,61 @@ export async function POST(req: Request) {
   if (!mint || !q) return Response.json({ error: "Ask a question" }, { status: 400 });
   const rec = await loadToken(mint);
   if (!rec) return Response.json({ error: "Run the agent on this token first" }, { status: 404 });
-  const { steps, sources, ...report } = rec.report;
+  const r = rec.report;
+  const { steps, sources, holders, ...report } = r;
   void steps;
+  void holders;
   const facts = {
-    report: { ...report, holders: report.holders.slice(0, 15) },
+    report,
     verified: !!rec.verification,
     founderExcludedWallets: rec.excluded,
     watch: { lastCheckedAt: rec.watch.lastCheckedAt, recentEvents: rec.watch.events.slice(0, 5) },
+    earlierFindings: r.holders.filter((h) => h.agent).map((h) => ({ address: h.address, pct: h.pct, ...h.agent })),
     dataSources: sources.map((s) => s.label),
   };
-  try {
-    const text = await aiAsk({
-      instructions: [
-        "You are Tally, an agent that prepares Solana tokens for a Coingecko listing. You are talking to the token's founder.",
-        "Answer using ONLY the facts JSON. Never invent numbers, rules or features. If the facts don't cover it, say so plainly.",
-        "Coingecko keeps its full listing criteria private; never promise a listing.",
-        "Under 90 words. Plain, friendly, direct. No em dashes. No markdown headings; short lists are fine.",
-        "End with one concrete next step when it helps.",
-      ].join("\n"),
-      messages: [
-        { role: "user", content: `Facts:\n${JSON.stringify(facts)}` },
-        ...(history ?? []).slice(-4).flatMap((h) => [
-          { role: "user" as const, content: h.q },
-          { role: "assistant" as const, content: h.a },
-        ]),
-        { role: "user", content: q },
-      ],
-    });
-    return Response.json({ answer: text });
-  } catch (e) {
-    // AI unavailable: answer from the report itself.
-    console.error("ask: AI gateway failed:", (e as Error).message);
-    return Response.json({ answer: plainAnswer(rec, q), source: "report", aiError: (e as Error).message.slice(0, 200) });
-  }
+
+  const stream = new ReadableStream({
+    async start(controller) {
+      const send = (o: object) => controller.enqueue(new TextEncoder().encode(JSON.stringify(o) + "\n"));
+      try {
+        const { text, findings } = await chatAgent(
+          {
+            mint: rec.mint,
+            decimals: r.token.decimals,
+            symbol: r.token.symbol,
+            developer: r.info.developerAddress ?? null,
+            launch: r.chain.launchSigner?.wallet ?? null,
+            pools: r.market.pools,
+            holders: r.holders,
+          },
+          facts,
+          q,
+          history ?? [],
+          (e) => send(e),
+        );
+        if (findings.length) {
+          const fresh = await loadToken(mint);
+          if (fresh) {
+            applyFindings(fresh.report.holders, findings, new Set(fresh.excluded.map((x) => x.address)));
+            fresh.chatFindings = mergeFindings(fresh.chatFindings ?? [], findings);
+            await saveToken(fresh);
+          }
+        }
+        send({ type: "answer", text, findings });
+      } catch (e) {
+        console.error("ask: AI failed:", (e as Error).message);
+        send({ type: "answer", text: plainAnswer(rec, q), findings: [], source: "report" });
+      } finally {
+        controller.close();
+      }
+    },
+  });
+  return new Response(stream, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } });
+}
+
+function mergeFindings(old: NonNullable<import("@/lib/types").TokenRecord["chatFindings"]>, add: Finding[]) {
+  const at = new Date().toISOString();
+  const map = new Map(old.map((f) => [f.address, f]));
+  for (const f of add) map.set(f.address, { ...f, at });
+  return [...map.values()].slice(-30);
 }

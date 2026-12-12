@@ -10,7 +10,16 @@ import { Logo } from "./Logo";
 // asks the founder what it can't know, and answers questions.
 
 type Line = { type: "step" | "found" | "warn" | "tool"; text: string };
-type Chat = { id: number; from: "me" | "tally"; text: string; pending?: boolean; link?: { url: string; label: string } };
+type Finding = { address: string; verdict: string; confidence: string; reason: string; evidence: string[] };
+type Chat = {
+  id: number;
+  from: "me" | "tally";
+  text: string;
+  pending?: boolean;
+  link?: { url: string; label: string };
+  tools?: string[];
+  findings?: Finding[];
+};
 
 const n = (v: number | null | undefined, d = 0) =>
   v === null || v === undefined ? "n/a" : v.toLocaleString("en-US", { maximumFractionDigits: d });
@@ -169,22 +178,51 @@ export function TokenView({ mint, autoRun }: { mint: string; autoRun: boolean })
     }
   };
 
-  const ask = async (q: string) => {
-    if (!q.trim()) return;
-    if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(q.trim())) {
-      window.location.href = `/t/${q.trim()}?run=1`;
-      return;
-    }
+  const ask = async (raw: string) => {
+    let q = raw.trim();
+    if (!q) return;
+    // A bare address is a wallet to investigate (use "Check another token" for mints).
+    if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(q)) q = `Investigate this wallet: ${q}`;
     say("me", q);
     const id = say("tally", "Thinking", true);
-    const history = chat.filter((m) => !m.pending).reduce<{ q: string; a: string }[]>((acc, m, i, arr) => {
+    const history = chat.filter((m) => !m.pending && m.text).reduce<{ q: string; a: string }[]>((acc, m, i, arr) => {
       if (m.from === "me" && arr[i + 1]?.from === "tally") acc.push({ q: m.text, a: arr[i + 1].text });
       return acc;
     }, []);
-    const res = await fetch("/api/ask", { method: "POST", body: JSON.stringify({ mint, question: q, history }) });
-    const j = await res.json().catch(() => ({}));
-    replace(id, j.answer || j.error || "I couldn't answer that.");
+    const patch = (p: Partial<Chat>) => setChat((c) => c.map((m) => (m.id === id ? { ...m, ...p } : m)));
+    const tools: string[] = [];
+    try {
+      const res = await fetch("/api/ask", { method: "POST", body: JSON.stringify({ mint, question: q, history }) });
+      if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).error || "I couldn't answer that.");
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, i);
+          buf = buf.slice(i + 1);
+          if (!line.trim()) continue;
+          const ev = JSON.parse(line);
+          if (ev.type === "tool") {
+            tools.push(ev.text);
+            patch({ text: "Investigating", tools: [...tools] });
+          } else if (ev.type === "answer") {
+            patch({ text: ev.text, pending: false, tools: [...tools], findings: ev.findings ?? [] });
+          }
+        }
+      }
+      if (tools.length) await load();
+    } catch (e) {
+      patch({ text: (e as Error).message, pending: false });
+    }
   };
+
+  const leaveOut = (f: Finding) =>
+    answerWallet({ address: f.address, pct: rec?.report.holders.find((h) => h.address === f.address)?.pct ?? 0 } as Holder, true);
 
   const r = rec?.report;
   const askWallets = r && rec ? r.holders.filter((h) => h.circulating === "ask" && !rec.excluded.some((x) => x.address === h.address) && !answered[h.address]).slice(0, 3) : [];
@@ -295,18 +333,44 @@ export function TokenView({ mint, autoRun }: { mint: string; autoRun: boolean })
           </>
         )}
 
-        {chat.map((m) => (m.from === "me" ? <Me key={m.id} text={m.text} /> : <Tally key={m.id}>{m.pending ? (
-                <Pending text={m.text} />
+        {chat.map((m) =>
+          m.from === "me" ? (
+            <Me key={m.id} text={m.text} />
+          ) : (
+            <Tally key={m.id}>
+              {!!m.tools?.length && (
+                <ol className="mb-3 space-y-1 font-mono text-[12px] text-gecko/80">
+                  {m.tools.map((t, i) => (
+                    <li key={i} className="rise flex items-center gap-2">
+                      {m.pending && i === m.tools!.length - 1 ? <Spinner /> : <span className="w-4 text-center">↳</span>}
+                      {t}
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {m.pending ? (
+                <Pending text={m.tools?.length ? "Still digging" : m.text} />
               ) : (
                 <>
                   <p className="whitespace-pre-line">{m.text}</p>
+                  {m.findings?.map((f) => (
+                    <FindingRow
+                      key={f.address}
+                      f={f}
+                      canLeaveOut={!!rec?.verification && (f.verdict === "team" || f.verdict === "treasury") && !rec?.excluded.some((x) => x.address === f.address)}
+                      onLeaveOut={() => leaveOut(f)}
+                    />
+                  ))}
                   {m.link && (
                     <a href={m.link.url} target="_blank" rel="noreferrer" className="btn btn-green mt-4 inline-flex">
                       {m.link.label} ↗
                     </a>
                   )}
                 </>
-              )}</Tally>))}
+              )}
+            </Tally>
+          ),
+        )}
         <div ref={bottom} />
       </div>
 
@@ -354,7 +418,7 @@ function Pending({ text }: { text: string }) {
 
 function Dock({ disabled, onAsk, onRerun, running }: { disabled: boolean; onAsk: (q: string) => void; onRerun: () => void; running: boolean }) {
   const [v, setV] = useState("");
-  const chips = ["What should I fix first?", "Explain my circulating supply", "Am I ready to apply?"];
+  const chips = ["Investigate my biggest unclear wallet", "What should I fix first?", "Explain my circulating supply", "Am I ready to apply?"];
   return (
     <div className="fixed inset-x-0 bottom-0 z-20 bg-gradient-to-t from-ink via-ink to-transparent pt-10">
       <div className="mx-auto max-w-[760px] px-4 pb-5">
@@ -383,7 +447,7 @@ function Dock({ disabled, onAsk, onRerun, running }: { disabled: boolean; onAsk:
             value={v}
             onChange={(e) => setV(e.target.value)}
             disabled={disabled}
-            placeholder={disabled ? "Tally is working…" : "Ask Tally about this token, or paste another mint"}
+            placeholder={disabled ? "Tally is working…" : "Ask Tally, or paste a wallet to investigate"}
             className="min-w-0 flex-1 bg-transparent py-2.5 outline-none placeholder:text-mute"
           />
           <button className="btn btn-light px-4 py-2.5" disabled={disabled || !v.trim()} aria-label="Send">
@@ -648,6 +712,32 @@ function Pack({ rec }: { rec: TokenRecord }) {
             {r.ai?.description && <p className="mt-2 text-xs text-mute">{r.ai.description.length} characters. AI draft from Coingecko&apos;s token info: check every line before you send it.</p>}
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+function FindingRow({ f, canLeaveOut, onLeaveOut }: { f: Finding; canLeaveOut: boolean; onLeaveOut: () => void }) {
+  const tone = f.verdict === "team" || f.verdict === "treasury" ? "text-warn" : f.verdict === "unclear" ? "text-mute" : "text-gecko";
+  return (
+    <div className="mt-3 rounded-2xl bg-card-2 p-4 text-sm">
+      <div className="flex items-start justify-between gap-3">
+        <a href={`https://solscan.io/account/${f.address}`} target="_blank" rel="noreferrer" className="font-mono text-gecko hover:underline">
+          {short(f.address)}
+        </a>
+        <span className={`pill flex-none capitalize ${tone}`}>
+          {f.verdict} · {f.confidence}
+        </span>
+      </div>
+      <ul className="mt-2 space-y-1 font-mono text-xs text-mute">
+        {f.evidence.map((e, i) => (
+          <li key={i}>· {e}</li>
+        ))}
+      </ul>
+      {canLeaveOut && (
+        <button className="btn btn-light mt-3" onClick={onLeaveOut}>
+          Leave it out of circulating supply
+        </button>
       )}
     </div>
   );
