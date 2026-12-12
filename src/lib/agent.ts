@@ -570,7 +570,7 @@ async function writeMemo(r: Report): Promise<{ memo: string; description: string
     verdict: verdictText(r.verdict),
     score: r.score,
     failedOrWarned: r.checks.filter((c) => c.status !== "pass").map((c) => ({ check: c.label, status: c.status, detail: c.detail })),
-    supply: r.supply,
+    supply: Object.fromEntries(Object.entries(r.supply).map(([k, v]) => [k, Math.round(Number(v))])),
     market: { ...r.market, pools: r.market.pools.slice(0, 3) },
     coingeckoDescription: r.info.description,
     websites: r.info.websites,
@@ -581,7 +581,7 @@ async function writeMemo(r: Report): Promise<{ memo: string; description: string
     instructions: [
       "You are Tally, an agent that prepares Solana tokens for a Coingecko listing.",
       "Use ONLY the facts in the JSON. Never invent numbers, partners, team members or features.",
-      "Never use em dashes. Use commas or full stops. Plain, direct English, no hype words.",
+      "Never use em dashes. Use commas or full stops. Plain, direct English, no hype words. Write token amounts as whole numbers with commas.",
       "Return strict JSON: {\"memo\": string, \"description\": string}.",
       "memo: 3 to 5 short sentences to the founder: the verdict, the most important fixes in order, and one line on circulating supply.",
       "description: the project description for Coingecko's form. Third person, neutral, at least 400 characters, no price talk or promises.",

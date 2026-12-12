@@ -48,7 +48,7 @@ Every report lists each Coingecko call it made and when, so every number can be 
 
 Most of Tally's checks are deterministic code, on purpose: scores and supply maths should be numbers anyone can verify. The judgement call, *who really holds this supply*, is handed to an AI agent.
 
-After the rules label what they can, every wallet still marked uncertain (plus any unlabelled holder of 2% or more) goes to the investigator (`src/lib/investigate.ts`). It runs a tool-calling loop (Vercel AI SDK `generateText` with tools, up to 16 steps, 30 tool calls and 2 minutes) with five tools:
+After the rules label what they can, every wallet still marked uncertain (plus any unlabelled holder of 2% or more) goes to the investigator (`src/lib/investigate.ts`). It runs a tool-calling loop (Vercel AI SDK `generateText` with tools, up to 16 steps, 30 tool calls and 2 minutes) with these tools:
 
 | Tool | What it reads |
 | --- | --- |
@@ -56,13 +56,18 @@ After the rules label what they can, every wallet still marked uncertain (plus a
 | `token_history` | The wallet's and its token accounts' recent transfers of this token: amounts, counterparties, which DEX or lock program was involved |
 | `funding_source` | Who sent the wallet its first SOL, and who created its token account and sent the first tokens |
 | `other_holdings` | How many other tokens it holds (traders hold many, team wallets few) |
+| `funded_wallets` | Who the wallet sent SOL or the token to, marking top holders: maps a cluster |
 | `record_finding` | Its conclusion: verdict, confidence, a plain reason and the evidence |
 
 The model picks the wallets, the tools and the order, and decides when it has enough evidence. Rules it must follow: every claim comes from a tool result; a failed lookup is missing data, not evidence; "team" or "treasury" needs a positive link (funded by or given tokens by the deployer, the launch wallet or another top holder, or several top holders sharing one funder).
 
 Findings are applied carefully. Proven facts (pool, lock, exchange, ordinary holder with high confidence) change the label. A team or treasury call stays a question for the founder, now shown with the agent's reasoning. Every tool call streams into the chat as it happens.
 
-Example from a live run on Pino (`6d9fD5…pump`): the agent found four top holders all first funded by the same wallet, flagged the three that never traded as likely team (about 6.9% of supply), and called the fourth an ordinary holder because it buys through PumpSwap and Meteora.
+### Ask it to investigate
+
+Ask Tally (the chat box on every token page) runs the same tool kit, plus `funded_wallets` (who a wallet sent SOL or tokens to), on any wallet the founder names. Paste a wallet, or ask things like *"Follow the wallet that funded my top holders. Who else did it fund?"*. The lookups stream into the reply, each conclusion becomes a card with its evidence, and a team or treasury card has a button to leave that wallet out of circulating supply (signed by the verified owner).
+
+Example from a live run on Pino (`6d9fD5…pump`): the agent found four top holders all first funded by the same wallet, flagged the three that never traded as likely team (about 6.9% of supply), and called the fourth an ordinary holder because it buys through PumpSwap and Meteora. Asked in chat to follow that funder, it mapped who else the funder paid (seven fresh wallets that day), found no link to the developer wallet and recorded the funder as unclear rather than guessing.
 
 ## AI models
 
