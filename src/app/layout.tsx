@@ -5,6 +5,9 @@ import { Attribution } from "@/components/Attribution";
 import { Logo } from "@/components/Logo";
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://tally-agent-iota.vercel.app"),
+  openGraph: { title: "Tally · get your Solana token listed on Coingecko", description: "The AI listing agent for Solana tokens.", url: "/", siteName: "Tally", type: "website" },
+  twitter: { card: "summary_large_image", title: "Tally · get your Solana token listed on Coingecko", description: "The AI listing agent for Solana tokens." },
   title: "Tally · get your Solana token listed on Coingecko",
   description:
     "Chat with Tally, an agent that prepares your Solana token for a Coingecko listing: readiness, holder labels, circulating supply, supply endpoints, an unlock calendar and Telegram alerts.",
