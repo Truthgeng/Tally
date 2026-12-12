@@ -9,7 +9,7 @@ import { Logo } from "./Logo";
 // The token page is a conversation with the agent: it reports what it found,
 // asks the founder what it can't know, and answers questions.
 
-type Line = { type: "step" | "found" | "warn"; text: string };
+type Line = { type: "step" | "found" | "warn" | "tool"; text: string };
 type Chat = { id: number; from: "me" | "tally"; text: string; pending?: boolean; link?: { url: string; label: string } };
 
 const n = (v: number | null | undefined, d = 0) =>
@@ -212,6 +212,12 @@ export function TokenView({ mint, autoRun }: { mint: string; autoRun: boolean })
               <SupplyCard rec={rec} />
             </Tally>
 
+            {r.holders.some((h) => h.agent) && (
+              <Tally delay={2}>
+                <InvestigationCard rec={rec} />
+              </Tally>
+            )}
+
             <Tally delay={3}>
               {rec.verification ? (
                 <p>
@@ -246,7 +252,13 @@ export function TokenView({ mint, autoRun }: { mint: string; autoRun: boolean })
                   holds {n(h.pct, 2)}% of supply. It looks like {aOrAn(h.clsLabel)} <b>{h.clsLabel.toLowerCase()}</b>. Is it a team
                   or treasury wallet?
                 </p>
-                <p className="mt-1 text-sm text-mute">Coingecko leaves team and treasury wallets out of circulating supply.</p>
+                {h.agent ? (
+                  <p className="mt-1 text-sm text-mute">
+                    I looked into it: {h.agent.reason}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-sm text-mute">Coingecko leaves team and treasury wallets out of circulating supply.</p>
+                )}
                 <div className="mt-4 flex flex-wrap gap-2">
                   <button className="btn btn-light" disabled={!rec.verification} onClick={() => answerWallet(h, true)}>
                     Yes, leave it out
@@ -423,8 +435,11 @@ function Steps({ log, running }: { log: Line[]; running: boolean }) {
             <span>{l.text}</span>
           </li>
         ) : (
-          <li key={i} className={`rise break-words pl-[26px] font-mono text-[12px] ${l.type === "warn" ? "text-warn" : "text-mute"}`}>
-            {l.text}
+          <li
+            key={i}
+            className={`rise break-words font-mono text-[12px] ${l.type === "tool" ? "pl-[42px] text-gecko/80" : "pl-[26px]"} ${l.type === "warn" ? "text-warn" : l.type === "tool" ? "" : "text-mute"}`}
+          >
+            {l.type === "tool" ? `↳ ${l.text}` : l.text}
           </li>
         ),
       )}
@@ -634,6 +649,44 @@ function Pack({ rec }: { rec: TokenRecord }) {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function InvestigationCard({ rec }: { rec: TokenRecord }) {
+  const r = rec.report;
+  const looked = r.holders.filter((h) => h.agent);
+  const inv = r.investigation;
+  const tone = (v: string) => (v === "team" || v === "treasury" ? "text-warn" : v === "unclear" ? "text-mute" : "text-gecko");
+  return (
+    <div>
+      <p>
+        I couldn&apos;t label {looked.length === 1 ? "one wallet" : `${looked.length} wallets`} from the data alone, so I investigated them on-chain
+        {inv?.toolCalls ? ` (${inv.toolCalls} lookups)` : ""}: who funded them, where their tokens came from and what else they hold.
+      </p>
+      <div className="mt-4 space-y-2">
+        {looked.map((h) => (
+          <details key={h.address} className="rounded-2xl bg-card-2 p-4 text-sm">
+            <summary className="flex cursor-pointer list-none items-start justify-between gap-3">
+              <span className="min-w-0">
+                <a href={`https://solscan.io/account/${h.address}`} target="_blank" rel="noreferrer" className="font-mono text-gecko hover:underline">
+                  {short(h.address)}
+                </a>{" "}
+                <span className="text-mute">· {n(h.pct, 2)}%</span>
+                <span className="mt-1 block">{h.agent!.reason}</span>
+              </span>
+              <span className={`pill flex-none capitalize ${tone(h.agent!.verdict)}`}>{h.agent!.verdict}</span>
+            </summary>
+            <ul className="mt-3 space-y-1 border-t border-line pt-3 font-mono text-xs text-mute">
+              {h.agent!.evidence.map((e, i) => (
+                <li key={i}>· {e}</li>
+              ))}
+              <li className="pt-1 not-italic">Confidence: {h.agent!.confidence}</li>
+            </ul>
+          </details>
+        ))}
+      </div>
+      <p className="mt-2 text-xs text-mute">Proven facts update the supply on their own. Team or treasury calls wait for you to confirm.</p>
     </div>
   );
 }

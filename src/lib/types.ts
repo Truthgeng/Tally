@@ -26,6 +26,7 @@ export type Holder = {
   // true = counts as circulating, false = excluded, "ask" = founder must confirm
   circulating: boolean | "ask";
   evidence: Evidence[];
+  agent?: { verdict: string; confidence: string; reason: string; evidence: string[] };
 };
 
 export type Check = {
@@ -102,6 +103,7 @@ export type Report = {
   owners: { wallet: string; why: string; url: string }[];
   ai: { memo: string; description: string } | null;
   unlocks?: Unlock[];
+  investigation?: { model: string | null; toolCalls: number; findings: number; summary: string } | null;
 };
 
 export type WatchEvent = {

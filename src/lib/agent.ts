@@ -1,7 +1,8 @@
 // Tally's listing agent. Given a Solana mint it gathers chain + Coingecko data,
 // labels the top holders, works out circulating supply the way Coingecko
 // defines it, scores listing readiness and writes the founder's memo.
-import { ask as aiAsk } from "./ai";
+import { ask as aiAsk, lastWorkingModel } from "./ai";
+import { applyFindings, investigate } from "./investigate";
 import { coingecko, CoingeckoError, gtPoolUrl, gtTokenUrl, type Source } from "./coingecko";
 import {
   balanceOf,
@@ -20,7 +21,8 @@ import { isStreamflowLabel, nextUnlock, streamflowUnlocks, type Unlock } from ".
 export type AgentEvent =
   | { type: "step"; text: string }
   | { type: "found"; text: string }
-  | { type: "warn"; text: string };
+  | { type: "warn"; text: string }
+  | { type: "tool"; text: string };
 
 const num = (v: unknown): number | null => {
   if (v === null || v === undefined || v === "") return null;
@@ -176,6 +178,33 @@ export async function runAgent(
     warn(`Could not read Streamflow schedules: ${(e as Error).message.slice(0, 120)}`);
   }
 
+  // 7c. The investigator: an AI loop with on-chain tools looks into the
+  //     wallets the rules above can't label for sure.
+  let investigation: Report["investigation"] = null;
+  const unsure = holders.filter((h) => h.circulating === "ask" || (h.cls === "holder" && h.pct >= 2 && !h.cgLabel));
+  if (unsure.length) {
+    step(`Investigating ${unsure.length} wallet${unsure.length === 1 ? "" : "s"} I can't label for sure`);
+    let toolCalls = 0;
+    try {
+      const findings = await investigate(
+        { mint, decimals: chain.decimals, symbol, developer, launch: signer?.wallet ?? null, pools, holders },
+        (e) => {
+          if (e.type === "tool") {
+            toolCalls++;
+            steps.push(`    > ${e.text}`);
+            emit(e);
+          } else if (e.type === "found") found(e.text);
+          else warn(e.text);
+        },
+      );
+      applyFindings(holders, findings, new Set((prev?.excluded ?? []).map((x) => x.address)));
+      investigation = { model: lastWorkingModel(), toolCalls, findings: findings.length, summary: `${findings.length} wallet(s) investigated with ${toolCalls} on-chain lookups` };
+      if (!findings.length) warn("The investigator didn't reach a conclusion on any wallet");
+    } catch (e) {
+      warn(`Investigation skipped: ${(e as Error).message.slice(0, 120)}`);
+    }
+  }
+
   // 8. Supply maths, Coingecko's definition:
   //    total = max supply minus burned; circulating = total minus locked, vested,
   //    foundation and treasury wallets.
@@ -285,6 +314,7 @@ export async function runAgent(
     owners,
     ai: null,
     unlocks,
+    investigation,
   };
 
   // 10. AI write-up, grounded only in the facts above.
