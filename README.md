@@ -15,7 +15,7 @@ Paste a Solana token's mint address. Tally:
 9. **Unlock calendar**: reads the token's Streamflow vesting streams on Solana (official `@streamflow/stream` SDK), shows what unlocks next and warns 48 hours before each unlock.
 10. **Listed-the-moment alert**: for unlisted tokens, every check asks Coingecko's token endpoint for a `coingecko_coin_id`. The first time one appears, the founder hears about it and the watch switches to supply comparison.
 11. **Telegram alerts**: the verified owner signs one message, opens a one-time link to the bot and taps Start. Supply moves, near unlocks, the listing and supply drift arrive in that chat. `/status` and `/stop` work in the bot.
-9. **Scouts** Solana tokens that trade with real liquidity but still have no Coingecko listing.
+12. **Scouts** Solana tokens that trade with real liquidity but still have no Coingecko listing.
 
 Tally never submits anything to Coingecko. It drafts; the founder decides.
 
@@ -78,11 +78,20 @@ All AI calls go through Vercel AI Gateway (`src/lib/ai.ts`), which tries Claude 
 
 ```bash
 npm install
-cp .env.example .env.local   # fill COINGECKO_API_KEY, BLOB_READ_WRITE_TOKEN, AI_GATEWAY_API_KEY
+# create .env.local with the variables below
 npm run dev
 ```
 
-Use a dedicated Solana RPC for `SOLANA_RPC_URL` (a free Helius key works). The public mainnet RPC rate-limits the investigator's lookups.
+| Variable | Needed | What it is |
+| --- | --- | --- |
+| `COINGECKO_API_KEY` | Yes | Coingecko Pro (Analyst) key |
+| `BLOB_READ_WRITE_TOKEN` | Yes | Vercel Blob store for reports, proofs and watch state |
+| `AI_GATEWAY_API_KEY` | Locally | Vercel AI Gateway key. Not needed on Vercel, where it signs in automatically |
+| `SOLANA_RPC_URL` | Recommended | A dedicated mainnet RPC (a free Helius key works). The public RPC rate-limits the investigator's lookups |
+| `TELEGRAM_BOT_TOKEN` | For alerts | Bot token from @BotFather |
+| `CRON_SECRET` | Optional | Lets the Vercel cron call the watch without the 10-minute limit |
+| `APP_URL` | Optional | Public site URL for Telegram links and the watch. Defaults to the request's origin |
+| `AI_MODEL` | Optional | Forces one model instead of the fallback list |
 
 On Vercel: connect a Blob store (adds `BLOB_READ_WRITE_TOKEN`), add `COINGECKO_API_KEY` and `TELEGRAM_BOT_TOKEN` (from @BotFather). AI Gateway authenticates automatically on Vercel. The bot's webhook is set the first time an owner links Telegram.
 
@@ -99,7 +108,6 @@ Planned, not built yet:
 
 **Later**
 - **Every chain Coingecko tracks**: Base, BNB Chain, Ethereum and more through the same on-chain endpoints.
-- **Team wallets found by money trail**: follow who funded each big wallet from the deployer to flag hidden team wallets.
 - **For launchpads**: Bags, pump.fun and others could offer Tally to every creator whose token graduates.
 - **Ready-for-listing badge**: an embeddable badge with live readiness and owner-verified circulating supply.
 
